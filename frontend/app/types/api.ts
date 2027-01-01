@@ -225,6 +225,14 @@ export interface UnitListResponse {
   capabilities: WorkspaceCapabilities
 }
 
+export interface UnitCountsResponse {
+  counts: Record<string, number>
+}
+
+export interface UnitNeighborResponse {
+  unitId: string | null
+}
+
 export interface WorkspaceCapabilities {
   canSuggestVote: boolean
   canReview: boolean

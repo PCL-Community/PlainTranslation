@@ -2,9 +2,9 @@ use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use pt_domain::crypto::b64url;
 use pt_domain::crypto::b64url_decode;
-use pt_store::sqlx::Row;
+use pt_store::sqlx::{AssertSqlSafe, PgPool, Row};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -19,6 +19,74 @@ use crate::translation::common::{
 
 const UNIT_PAGE_SIZE: i64 = 50;
 
+/// Shared scope for unit list, status counts and neighbor lookup.
+///
+/// Bindings $1..$5 are: component id, target locale, source locale,
+/// reference locale (nullable) and escaped search pattern (nullable).
+/// Keeping the status expression here prevents the three endpoints from
+/// disagreeing about which state a unit is in.
+const UNIT_SCOPE_CTE: &str = r#"
+WITH unit_scope AS (
+    SELECT u.id AS unit_id,
+           u.resource_group_id AS group_id,
+           u.key,
+           u.source_text,
+           u.source_hash,
+           u.updated_at,
+           rt.text AS reference_text,
+           r.id AS round_id,
+           r.state AS round_state,
+           CASE
+               WHEN u.status = 'orphan' THEN 'orphan'
+               WHEN f.id IS NOT NULL AND f.base_source_hash <> u.source_hash THEN 'stale_source'
+               WHEN f.id IS NOT NULL AND cf.id IS NOT NULL THEN 'conflict'
+               WHEN f.id IS NOT NULL AND rb.text_hash = f.text_hash THEN 'in_sync'
+               WHEN f.id IS NOT NULL AND rb.text_hash IS NOT DISTINCT FROM f.base_repo_text_hash THEN 'pending_push'
+               WHEN f.id IS NOT NULL THEN 'conflict'
+               WHEN rb.text_hash IS NOT NULL
+                    AND (rb.fallback_hash IS NULL OR rb.fallback_hash <> rb.text_hash)
+                   THEN 'repo_published'
+               WHEN r.id IS NOT NULL THEN 'open'
+               ELSE 'untranslated'
+           END AS computed_status
+    FROM units u
+    JOIN resource_groups rg ON rg.id = u.resource_group_id
+    JOIN resource_group_files src
+      ON src.group_id = rg.id AND src.locale = $3
+    JOIN resource_group_files tgt
+      ON tgt.group_id = rg.id AND tgt.locale = $2
+    LEFT JOIN unit_reference_texts rt
+      ON rt.unit_id = u.id AND rt.locale = COALESCE($4::text, '')
+    LEFT JOIN repo_baselines rb
+      ON rb.unit_id = u.id AND rb.locale = $2
+    LEFT JOIN LATERAL (
+        SELECT f.id, f.base_source_hash, f.text_hash, f.base_repo_text_hash
+        FROM finalizations f
+        WHERE f.unit_id = u.id AND f.locale = $2
+          AND f.superseded_at IS NULL AND f.revoked_at IS NULL
+        ORDER BY f.created_at DESC
+        LIMIT 1
+    ) f ON true
+    LEFT JOIN LATERAL (
+        SELECT r.id, r.state
+        FROM rounds r
+        WHERE r.unit_id = u.id AND r.locale = $2
+          AND r.state IN ('open', 'manual_review')
+        ORDER BY r.opened_at DESC
+        LIMIT 1
+    ) r ON true
+    LEFT JOIN LATERAL (
+        SELECT cf.id
+        FROM sync_conflicts cf
+        WHERE cf.unit_id = u.id AND cf.locale = $2
+          AND cf.resolved_at IS NULL
+        LIMIT 1
+    ) cf ON true
+    WHERE rg.component_id = $1
+      AND ($5::text IS NULL OR u.key ILIKE $5 ESCAPE '\' OR u.source_text ILIKE $5 ESCAPE '\')
+)
+"#;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListUnitsQuery {
@@ -26,6 +94,29 @@ pub struct ListUnitsQuery {
     status: Option<String>,
     search: Option<String>,
     cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitCountsQuery {
+    target_locale: String,
+    search: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitNeighborQuery {
+    target_locale: String,
+    status: Option<String>,
+    search: Option<String>,
+    direction: String,
+}
+
+struct UnitScope {
+    target_locale: String,
+    source_locale: String,
+    reference_locale: Option<String>,
+    search_pattern: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -56,141 +147,99 @@ fn decode_cursor(raw: Option<&str>) -> Result<Option<(String, Uuid)>, ApiError> 
     Ok(Some((cursor.key, cursor.id)))
 }
 
+fn normalize_search(raw: Option<&str>) -> Result<Option<&str>, ApiError> {
+    let search = raw.map(str::trim).filter(|value| !value.is_empty());
+    if search.is_some_and(|value| value.chars().count() > 200) {
+        return Err(ApiError::bad_request("search query is too long"));
+    }
+    Ok(search)
+}
+
+async fn resolve_scope(
+    pool: &PgPool,
+    component_id: Uuid,
+    target_locale_input: &str,
+    search: Option<&str>,
+) -> Result<UnitScope, ApiError> {
+    let target_locale = canonical_target_locale(target_locale_input).await?;
+    let row = pt_store::sqlx::query(
+        r#"
+        SELECT p.source_locale, p.reference_locale
+        FROM components c
+        JOIN projects p ON p.id = c.project_id
+        JOIN project_locales pl
+          ON pl.project_id = p.id AND pl.locale = $2 AND pl.is_target
+        WHERE c.id = $1
+        "#,
+    )
+    .bind(component_id)
+    .bind(&target_locale)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| {
+        ApiError::unprocessable(
+            "invalid_target_locale",
+            "targetLocale is not an enabled target language of this project",
+        )
+    })?;
+    let source_locale: String = Row::try_get(&row, "source_locale")?;
+    let reference_locale: Option<String> = Row::try_get(&row, "reference_locale")?;
+    Ok(UnitScope {
+        target_locale,
+        search_pattern: search.map(like_pattern),
+        source_locale,
+        reference_locale,
+    })
+}
+
 pub async fn list_units(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthSession>,
     Path(component_id): Path<Uuid>,
     Query(query): Query<ListUnitsQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let target_locale = canonical_target_locale(&query.target_locale).await?;
-    let (project_id, caps) =
-        component_project_read(&state.pool, auth.user_id, component_id).await?;
-    let target_check = pt_store::sqlx::query(
-        r#"
-        SELECT p.source_locale, p.reference_locale,
-               EXISTS (
-                   SELECT 1 FROM project_locales pl
-                   WHERE pl.project_id = p.id AND pl.locale = $2 AND pl.is_target
-               ) AS target_ok
-        FROM projects p
-        WHERE p.id = $1
-        "#,
-    )
-    .bind(project_id)
-    .bind(&target_locale)
-    .fetch_one(&state.pool)
-    .await?;
-    let target_ok: bool = Row::try_get(&target_check, "target_ok")?;
-    if !target_ok {
-        return Err(ApiError::unprocessable(
-            "invalid_target_locale",
-            "targetLocale is not an enabled target language of this project",
-        ));
-    }
-    let source_locale: String = Row::try_get(&target_check, "source_locale")?;
-    let reference_locale: Option<String> = Row::try_get(&target_check, "reference_locale")?;
+    let (_, caps) = component_project_read(&state.pool, auth.user_id, component_id).await?;
+    let search = normalize_search(query.search.as_deref())?;
     let status_filter = validate_status_filter(query.status.as_deref())?;
-    let search = query
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-    if let Some(s) = search {
-        if s.chars().count() > 200 {
-            return Err(ApiError::bad_request("search query is too long"));
-        }
-    }
-    let search_pattern = search.map(like_pattern);
+    let scope = resolve_scope(
+        &state.pool,
+        component_id,
+        &query.target_locale,
+        search,
+    )
+    .await?;
     let cursor = decode_cursor(query.cursor.as_deref())?;
     let (cursor_key, cursor_id) = match cursor {
         Some((key, id)) => (Some(key), Some(id)),
         None => (None, None),
     };
 
-    let rows = pt_store::sqlx::query(
-        r#"
-        SELECT e.unit_id, e.group_id, e.key, e.source_text, e.source_hash,
-               e.updated_at, e.reference_text, e.computed_status,
-               e.round_id, e.round_state
-        FROM (
-            SELECT u.id AS unit_id,
-                   u.resource_group_id AS group_id,
-                   u.key,
-                   u.source_text,
-                   u.source_hash,
-                   u.updated_at,
-                   rt.text AS reference_text,
-                   r.id AS round_id,
-                   r.state AS round_state,
-                   CASE
-                       WHEN u.status = 'orphan' THEN 'orphan'
-                       WHEN f.id IS NOT NULL AND f.base_source_hash <> u.source_hash THEN 'stale_source'
-                       WHEN f.id IS NOT NULL AND cf.id IS NOT NULL THEN 'conflict'
-                       WHEN f.id IS NOT NULL AND rb.text_hash = f.text_hash THEN 'in_sync'
-                       WHEN f.id IS NOT NULL AND rb.text_hash IS NOT DISTINCT FROM f.base_repo_text_hash THEN 'pending_push'
-                       WHEN f.id IS NOT NULL THEN 'conflict'
-                       WHEN rb.text_hash IS NOT NULL
-                            AND (rb.fallback_hash IS NULL OR rb.fallback_hash <> rb.text_hash)
-                           THEN 'repo_published'
-                       WHEN r.id IS NOT NULL THEN 'open'
-                       ELSE 'untranslated'
-                   END AS computed_status
-            FROM units u
-            JOIN resource_groups rg ON rg.id = u.resource_group_id
-            JOIN resource_group_files src
-              ON src.group_id = rg.id AND src.locale = $3
-            JOIN resource_group_files tgt
-              ON tgt.group_id = rg.id AND tgt.locale = $2
-            LEFT JOIN unit_reference_texts rt
-              ON rt.unit_id = u.id AND rt.locale = COALESCE($4::text, '')
-            LEFT JOIN repo_baselines rb
-              ON rb.unit_id = u.id AND rb.locale = $2
-            LEFT JOIN LATERAL (
-                SELECT f.id, f.base_source_hash, f.text_hash, f.base_repo_text_hash
-                FROM finalizations f
-                WHERE f.unit_id = u.id AND f.locale = $2
-                  AND f.superseded_at IS NULL AND f.revoked_at IS NULL
-                ORDER BY f.created_at DESC
-                LIMIT 1
-            ) f ON true
-            LEFT JOIN LATERAL (
-                SELECT r.id, r.state
-                FROM rounds r
-                WHERE r.unit_id = u.id AND r.locale = $2
-                  AND r.state IN ('open', 'manual_review')
-                ORDER BY r.opened_at DESC
-                LIMIT 1
-            ) r ON true
-            LEFT JOIN LATERAL (
-                SELECT cf.id
-                FROM sync_conflicts cf
-                WHERE cf.unit_id = u.id AND cf.locale = $2
-                  AND cf.resolved_at IS NULL
-                LIMIT 1
-            ) cf ON true
-            WHERE rg.component_id = $1
-              AND ($5::text IS NULL OR u.key ILIKE $5 ESCAPE '\' OR u.source_text ILIKE $5 ESCAPE '\')
-              AND (u.key, u.id) > (
-                  COALESCE($7::text, ''),
-                  COALESCE($8::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
-              )
-        ) e
-        WHERE ($6::text = 'all' OR e.computed_status = $6)
-        ORDER BY e.key ASC, e.unit_id ASC
+    let sql = format!(
+        r#"{UNIT_SCOPE_CTE}
+        SELECT unit_id, group_id, key, source_text, source_hash, updated_at,
+               reference_text, computed_status, round_id, round_state
+        FROM unit_scope
+        WHERE ($6::text = 'all' OR computed_status = $6)
+          AND (key, unit_id) > (
+              COALESCE($7::text, ''),
+              COALESCE($8::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+          )
+        ORDER BY key ASC, unit_id ASC
         LIMIT $9
-        "#,
-    )
-    .bind(component_id)
-    .bind(&target_locale)
-    .bind(&source_locale)
-    .bind(&reference_locale)
-    .bind(&search_pattern)
-    .bind(status_filter)
-    .bind(&cursor_key)
-    .bind(cursor_id)
-    .bind(UNIT_PAGE_SIZE)
-    .fetch_all(&state.pool)
-    .await?;
+        "#
+    );
+    let rows = pt_store::sqlx::query(AssertSqlSafe(sql))
+        .bind(component_id)
+        .bind(&scope.target_locale)
+        .bind(&scope.source_locale)
+        .bind(&scope.reference_locale)
+        .bind(&scope.search_pattern)
+        .bind(status_filter)
+        .bind(&cursor_key)
+        .bind(cursor_id)
+        .bind(UNIT_PAGE_SIZE)
+        .fetch_all(&state.pool)
+        .await?;
 
     let mut last_cursor: Option<(String, Uuid)> = None;
     let mut items = Vec::with_capacity(rows.len());
@@ -228,9 +277,120 @@ pub async fn list_units(
     Ok(ok_json(json!({
         "items": items,
         "nextCursor": next_cursor,
-        "targetLocale": target_locale,
-        "sourceLocale": source_locale,
-        "referenceLocale": reference_locale,
+        "targetLocale": scope.target_locale,
+        "sourceLocale": scope.source_locale,
+        "referenceLocale": scope.reference_locale,
         "capabilities": caps_json(caps),
     })))
+}
+
+pub async fn unit_counts(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthSession>,
+    Path(component_id): Path<Uuid>,
+    Query(query): Query<UnitCountsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let _ = component_project_read(&state.pool, auth.user_id, component_id).await?;
+    let search = normalize_search(query.search.as_deref())?;
+    let scope = resolve_scope(
+        &state.pool,
+        component_id,
+        &query.target_locale,
+        search,
+    )
+    .await?;
+
+    let sql = format!(
+        r#"{UNIT_SCOPE_CTE}
+        SELECT computed_status, COUNT(*)::bigint AS unit_count
+        FROM unit_scope
+        GROUP BY computed_status
+        "#
+    );
+    let rows = pt_store::sqlx::query(AssertSqlSafe(sql))
+        .bind(component_id)
+        .bind(&scope.target_locale)
+        .bind(&scope.source_locale)
+        .bind(&scope.reference_locale)
+        .bind(&scope.search_pattern)
+        .fetch_all(&state.pool)
+        .await?;
+
+    let mut counts = Map::new();
+    for row in rows {
+        let status: String = Row::try_get(&row, "computed_status")?;
+        let count: i64 = Row::try_get(&row, "unit_count")?;
+        if count > 0 {
+            counts.insert(status, Value::from(count));
+        }
+    }
+
+    Ok(ok_json(json!({ "counts": counts })))
+}
+
+pub async fn unit_neighbor(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthSession>,
+    Path((component_id, unit_id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<UnitNeighborQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let _ = component_project_read(&state.pool, auth.user_id, component_id).await?;
+    let status_filter = validate_status_filter(query.status.as_deref())?;
+    let search = normalize_search(query.search.as_deref())?;
+    let scope = resolve_scope(
+        &state.pool,
+        component_id,
+        &query.target_locale,
+        search,
+    )
+    .await?;
+
+    let (comparison, order) = match query.direction.as_str() {
+        "next" => (">", "ASC"),
+        "prev" => ("<", "DESC"),
+        _ => return Err(ApiError::bad_request("direction must be next or prev")),
+    };
+
+    let current = pt_store::sqlx::query(
+        r#"
+        SELECT u.key
+        FROM units u
+        JOIN resource_groups rg ON rg.id = u.resource_group_id
+        WHERE u.id = $1 AND rg.component_id = $2
+        "#,
+    )
+    .bind(unit_id)
+    .bind(component_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let current_key: String = Row::try_get(&current, "key")?;
+
+    let sql = format!(
+        r#"{UNIT_SCOPE_CTE}
+        SELECT unit_id
+        FROM unit_scope
+        WHERE ($6::text = 'all' OR computed_status = $6)
+          AND (key, unit_id) {comparison} ($7::text, $8::uuid)
+        ORDER BY key {order}, unit_id {order}
+        LIMIT 1
+        "#
+    );
+    let row = pt_store::sqlx::query(AssertSqlSafe(sql))
+        .bind(component_id)
+        .bind(&scope.target_locale)
+        .bind(&scope.source_locale)
+        .bind(&scope.reference_locale)
+        .bind(&scope.search_pattern)
+        .bind(status_filter)
+        .bind(&current_key)
+        .bind(unit_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let neighbor: Option<Uuid> = match row {
+        Some(row) => Some(Row::try_get(&row, "unit_id")?),
+        None => None,
+    };
+
+    Ok(ok_json(json!({ "unitId": neighbor })))
 }

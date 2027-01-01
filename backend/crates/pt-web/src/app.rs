@@ -89,6 +89,14 @@ pub fn build_router(state: AppState) -> Router {
             get(read::list_units),
         )
         .route(
+            "/api/v1/components/{component_id}/units/counts",
+            get(read::unit_counts),
+        )
+        .route(
+            "/api/v1/components/{component_id}/units/{unit_id}/neighbor",
+            get(read::unit_neighbor),
+        )
+        .route(
             "/api/v1/components/{component_id}/conflicts",
             get(read::list_conflicts),
         )

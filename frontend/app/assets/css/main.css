@@ -27,14 +27,115 @@ body {
   overflow-wrap: anywhere;
 }
 
-.pt-workspace-grid {
-  display: grid;
-  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
-  gap: 1rem;
+@layer components {
+  .pt-surface-section {
+    border: 1px solid var(--ui-border);
+    border-radius: 0.625rem;
+    background: var(--ui-bg);
+    padding: 1rem;
+  }
+
+  .pt-source-text {
+    font-size: 0.9375rem;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .pt-workbench {
+    display: grid;
+    grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+  }
+
+  .pt-workbench-list {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+    border-right: 1px solid var(--ui-border);
+    background: var(--ui-bg);
+  }
+
+  .pt-workbench-main {
+    height: 100%;
+  }
+
+  .pt-detail-scroll {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .pt-detail-content {
+    width: 100%;
+    max-width: 1600px;
+    margin-inline: auto;
+    padding: 1rem 1.25rem 3.5rem;
+  }
+
+  .pt-detail-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  .pt-unit-row {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    gap: 0.375rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    padding: 0.625rem 0.75rem;
+    text-align: left;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease;
+  }
+
+  .pt-unit-row:hover {
+    background: var(--ui-bg-elevated);
+  }
+
+  .pt-unit-row:focus-visible {
+    outline: 2px solid var(--ui-primary);
+    outline-offset: -2px;
+  }
+
+  .pt-unit-row-active {
+    border-color: color-mix(in oklab, var(--ui-primary) 38%, var(--ui-border));
+    background: color-mix(in oklab, var(--ui-primary) 9%, var(--ui-bg));
+  }
+
+  .pt-unit-row-active:hover {
+    background: color-mix(in oklab, var(--ui-primary) 12%, var(--ui-bg));
+  }
+}
+
+@media (min-width: 1280px) {
+  .pt-detail-grid {
+    grid-template-columns: minmax(0, 1fr) 19rem;
+  }
 }
 
 @media (max-width: 1023px) {
-  .pt-workspace-grid {
+  .pt-workbench {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pt-workbench-list {
+    border-right: 0;
+  }
+
+  .pt-detail-content {
+    padding: 0.75rem 0.875rem 2.75rem;
+  }
+
+  .pt-surface-section {
+    padding: 0.875rem;
   }
 }

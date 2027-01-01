@@ -1,7 +1,7 @@
 <template>
   <UDashboardPanel>
     <template #header>
-      <UDashboardNavbar title="项目术语表">
+      <UDashboardNavbar :title="t('glossary.title')">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -9,14 +9,14 @@
           <UButton
             :to="`/projects/${projectId}`"
             icon="i-lucide-arrow-left"
-            label="返回项目"
+            :label="t('common.backToProject')"
             color="neutral"
             variant="ghost"
           />
           <UButton
             v-if="project?.capabilities.canReview"
             icon="i-lucide-plus"
-            label="新增术语"
+            :label="t('glossary.add')"
             @click="openCreate"
           />
         </template>
@@ -30,17 +30,17 @@
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
-          title="无法加载术语表"
+          :title="t('glossary.loadErrorTitle')"
           :description="loadError"
         >
           <template #actions>
-            <UButton label="重试" color="error" variant="subtle" @click="reload()" />
+            <UButton :label="t('common.retry')" color="error" variant="subtle" @click="reload()" />
           </template>
         </UAlert>
 
         <UCard v-if="project">
           <p class="text-sm text-muted">
-            统一术语表属于项目所有部件。翻译工作台会自动匹配原文中出现的术语并展示目标语言译法；术语只用于提示，不会自动改写译文。
+            {{ t('glossary.intro') }}
           </p>
         </UCard>
 
@@ -55,13 +55,19 @@
             <div class="space-y-1">
               <div class="font-medium text-default">{{ row.original.sourceTerm }}</div>
               <div class="flex flex-wrap gap-1">
-                <UBadge v-if="row.original.caseSensitive" color="neutral" variant="subtle" size="sm">区分大小写</UBadge>
-                <UBadge v-if="row.original.doNotTranslate" color="warning" variant="subtle" size="sm">禁止翻译</UBadge>
+                <UBadge v-if="row.original.caseSensitive" color="neutral" variant="subtle" size="sm">
+                  {{ t('glossary.caseSensitive') }}
+                </UBadge>
+                <UBadge v-if="row.original.doNotTranslate" color="warning" variant="subtle" size="sm">
+                  {{ t('glossary.doNotTranslate') }}
+                </UBadge>
               </div>
             </div>
           </template>
           <template #translations-cell="{ row }">
-            <div v-if="row.original.translations.length === 0" class="text-sm text-muted">暂无译法</div>
+            <div v-if="row.original.translations.length === 0" class="text-sm text-muted">
+              {{ t('glossary.noTranslations') }}
+            </div>
             <div v-else class="flex flex-wrap gap-1.5">
               <UBadge
                 v-for="t in row.original.translations"
@@ -84,7 +90,7 @@
                 color="neutral"
                 variant="ghost"
                 size="xs"
-                aria-label="编辑术语"
+                :aria-label="t('glossary.edit')"
                 @click="openEdit(row.original)"
               />
               <UButton
@@ -92,14 +98,14 @@
                 color="error"
                 variant="ghost"
                 size="xs"
-                aria-label="删除术语"
+                :aria-label="t('glossary.delete')"
                 @click="removeTerm(row.original)"
               />
             </div>
           </template>
           <template #empty>
             <div class="py-8 text-center text-sm text-muted">
-              还没有术语。评审者可以新增术语并为不同语言维护建议译法。
+              {{ t('glossary.empty') }}
             </div>
           </template>
         </UTable>
@@ -107,26 +113,47 @@
     </template>
   </UDashboardPanel>
 
-  <UModal v-model:open="modalOpen" :title="editing ? '编辑术语' : '新增术语'" description="统一术语表由项目所有部件共享。">
+  <UModal
+    v-model:open="modalOpen"
+    :title="editing ? t('glossary.modal.editTitle') : t('glossary.modal.createTitle')"
+    :description="t('glossary.modal.description')"
+  >
     <template #body>
       <div class="space-y-4">
-        <UAlert v-if="formError" color="error" variant="subtle" icon="i-lucide-circle-alert" :description="formError" />
-        <UFormField label="源术语" required>
-          <UInput v-model="form.sourceTerm" placeholder="例如 Workspace" maxlength="500" class="w-full" />
+        <UAlert
+          v-if="formError"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-circle-alert"
+          :description="formError"
+        />
+        <UFormField :label="t('glossary.modal.sourceTerm')" required>
+          <UInput
+            v-model="form.sourceTerm"
+            :placeholder="t('glossary.modal.sourceTermPlaceholder')"
+            maxlength="500"
+            class="w-full"
+          />
         </UFormField>
         <div class="flex flex-wrap gap-4">
-          <UCheckbox v-model="form.caseSensitive" label="区分大小写" />
-          <UCheckbox v-model="form.doNotTranslate" label="不翻译（保留原文）" />
+          <UCheckbox v-model="form.caseSensitive" :label="t('glossary.modal.caseSensitive')" />
+          <UCheckbox v-model="form.doNotTranslate" :label="t('glossary.modal.doNotTranslate')" />
         </div>
-        <UFormField label="术语说明">
-          <UTextarea v-model="form.note" :rows="2" placeholder="可选的使用场景或上下文说明" maxlength="4000" class="w-full" />
+        <UFormField :label="t('glossary.modal.note')">
+          <UTextarea
+            v-model="form.note"
+            :rows="2"
+            :placeholder="t('glossary.modal.notePlaceholder')"
+            maxlength="4000"
+            class="w-full"
+          />
         </UFormField>
         <div class="space-y-3">
-          <div class="text-sm font-medium text-default">各语言建议译法</div>
+          <div class="text-sm font-medium text-default">{{ t('glossary.modal.translations') }}</div>
           <UFormField v-for="locale in editableLocales" :key="locale" :label="locale">
             <UInput
               v-model="form.translations[locale]"
-              :placeholder="`${locale} 的建议译法（可选）`"
+              :placeholder="t('glossary.modal.translationPlaceholder', { locale })"
               maxlength="500"
               class="w-full"
             />
@@ -136,8 +163,18 @@
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton label="取消" color="neutral" variant="ghost" :disabled="saving" @click="modalOpen = false" />
-        <UButton :label="editing ? '保存修改' : '创建术语'" :loading="saving" @click="submit" />
+        <UButton
+          :label="t('common.cancel')"
+          color="neutral"
+          variant="ghost"
+          :disabled="saving"
+          @click="modalOpen = false"
+        />
+        <UButton
+          :label="editing ? t('glossary.modal.save') : t('glossary.modal.create')"
+          :loading="saving"
+          @click="submit"
+        />
       </div>
     </template>
   </UModal>
@@ -146,6 +183,7 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
 import type { GlossaryResponse, GlossaryTerm, Project } from '~/types/api'
+import { useI18n } from '~/i18n'
 import { errorMessage } from '~/utils/api-error'
 
 definePageMeta({ layout: 'dashboard' })
@@ -153,6 +191,7 @@ definePageMeta({ layout: 'dashboard' })
 const route = useRoute()
 const api = useApi()
 const toast = useToast()
+const { t } = useI18n()
 const projectId = computed(() => String(route.params.id))
 
 const {
@@ -184,9 +223,9 @@ const editableLocales = computed(() => {
 
 const columns = computed<TableColumn<GlossaryTerm>[]>(() => {
   const base: TableColumn<GlossaryTerm>[] = [
-    { id: 'term', header: '源术语' },
-    { id: 'translations', header: '各语言建议译法' },
-    { id: 'note', header: '说明' }
+    { id: 'term', header: t('glossary.columns.sourceTerm') },
+    { id: 'translations', header: t('glossary.columns.translations') },
+    { id: 'note', header: t('glossary.columns.note') }
   ]
   if (project.value?.capabilities.canReview) {
     base.push({ id: 'actions', header: '' })
@@ -246,7 +285,7 @@ function openEdit(term: GlossaryTerm) {
 async function submit() {
   formError.value = ''
   if (!form.sourceTerm.trim()) {
-    formError.value = '源术语不能为空。'
+    formError.value = t('glossary.validation.sourceTerm')
     return
   }
   const translations = editableLocales.value
@@ -271,7 +310,11 @@ async function submit() {
       await api.post(`/api/v1/projects/${projectId.value}/glossary`, payload)
     }
     modalOpen.value = false
-    toast.add({ title: editing.value ? '术语已更新' : '术语已创建', color: 'success', icon: 'i-lucide-check' })
+    toast.add({
+      title: editing.value ? t('glossary.toast.updated') : t('glossary.toast.created'),
+      color: 'success',
+      icon: 'i-lucide-check'
+    })
     await reload()
   } catch (err) {
     formError.value = errorMessage(err)
@@ -281,13 +324,23 @@ async function submit() {
 }
 
 async function removeTerm(term: GlossaryTerm) {
-  if (typeof window !== 'undefined' && !window.confirm(`确认删除术语“${term.sourceTerm}”？`)) return
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm(t('glossary.deleteConfirm', { term: term.sourceTerm }))
+  ) {
+    return
+  }
   try {
     await api.del(`/api/v1/glossary/${term.id}`, {})
-    toast.add({ title: '术语已删除', color: 'success', icon: 'i-lucide-check' })
+    toast.add({ title: t('glossary.toast.deleted'), color: 'success', icon: 'i-lucide-check' })
     await reload()
   } catch (err) {
-    toast.add({ title: '删除失败', description: errorMessage(err), color: 'error', icon: 'i-lucide-circle-alert' })
+    toast.add({
+      title: t('glossary.toast.deleteFailed'),
+      description: errorMessage(err),
+      color: 'error',
+      icon: 'i-lucide-circle-alert'
+    })
   }
 }
 </script>

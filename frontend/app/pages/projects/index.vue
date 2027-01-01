@@ -1,7 +1,7 @@
 <template>
   <UDashboardPanel>
     <template #header>
-      <UDashboardNavbar title="项目">
+      <UDashboardNavbar :title="t('projects.title')">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -9,7 +9,7 @@
           <UButton
             v-if="session?.platform.admin"
             icon="i-lucide-plus"
-            label="新建项目"
+            :label="t('projects.new')"
             @click="openCreate"
           />
         </template>
@@ -23,11 +23,11 @@
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
-          title="无法加载项目"
+          :title="t('projects.loadErrorTitle')"
           :description="loadError"
         >
           <template #actions>
-            <UButton label="重试" color="error" variant="subtle" @click="reload()" />
+            <UButton :label="t('common.retry')" color="error" variant="subtle" @click="reload()" />
           </template>
         </UAlert>
 
@@ -42,14 +42,14 @@
         <UCard v-else-if="projects.length === 0">
           <div class="flex flex-col items-center gap-3 py-10 text-center">
             <UIcon name="i-lucide-folder-open" class="size-10 text-muted" />
-            <div class="text-base font-medium text-default">还没有可访问的项目</div>
+            <div class="text-base font-medium text-default">{{ t('projects.emptyTitle') }}</div>
             <p class="max-w-md text-sm text-muted">
-              平台管理员可以创建项目并添加部件；普通用户可以在项目中提交建议和投票。
+              {{ t('projects.emptyDescription') }}
             </p>
             <UButton
               v-if="session?.platform.admin"
               icon="i-lucide-plus"
-              label="创建第一个项目"
+              :label="t('projects.createFirst')"
               @click="openCreate"
             />
           </div>
@@ -80,25 +80,25 @@
                   icon="i-lucide-arrow-up-right"
                   color="neutral"
                   variant="ghost"
-                  aria-label="打开项目"
+                  :aria-label="t('projects.openAria')"
                 />
               </div>
 
               <p class="pt-prose line-clamp-2 min-h-10 text-sm text-muted">
-                {{ project.description || '暂无项目描述' }}
+                {{ project.description || t('projects.noDescription') }}
               </p>
 
               <div class="space-y-2 text-xs">
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="text-muted">源语言</span>
+                  <span class="text-muted">{{ t('projects.sourceLocale') }}</span>
                   <UBadge color="neutral" variant="outline" size="sm">{{ project.sourceLocale }}</UBadge>
-                  <span v-if="project.referenceLocale" class="ml-1 text-muted">参考</span>
+                  <span v-if="project.referenceLocale" class="ml-1 text-muted">{{ t('projects.referenceLocale') }}</span>
                   <UBadge v-if="project.referenceLocale" color="neutral" variant="outline" size="sm">
                     {{ project.referenceLocale }}
                   </UBadge>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="text-muted">目标语言</span>
+                  <span class="text-muted">{{ t('projects.targetLocales') }}</span>
                   <UBadge
                     v-for="locale in project.targetLocales"
                     :key="locale"
@@ -115,12 +115,16 @@
             <template #footer>
               <div class="flex items-center justify-between gap-2">
                 <div class="flex flex-wrap gap-1">
-                  <UBadge v-if="project.capabilities.canManage" color="primary" variant="subtle" size="sm">可管理</UBadge>
-                  <UBadge v-else-if="project.capabilities.canReview" color="info" variant="subtle" size="sm">可评审</UBadge>
+                  <UBadge v-if="project.capabilities.canManage" color="primary" variant="subtle" size="sm">
+                    {{ t('projects.canManage') }}
+                  </UBadge>
+                  <UBadge v-else-if="project.capabilities.canReview" color="info" variant="subtle" size="sm">
+                    {{ t('projects.canReview') }}
+                  </UBadge>
                 </div>
                 <UButton
                   :to="`/projects/${project.id}`"
-                  label="进入项目"
+                  :label="t('projects.enter')"
                   trailing-icon="i-lucide-arrow-right"
                   size="sm"
                 />
@@ -132,7 +136,11 @@
     </template>
   </UDashboardPanel>
 
-  <UModal v-model:open="createOpen" title="新建项目" description="项目绑定统一术语表、语言与定稿策略，部件各自绑定一个 Git 仓库。">
+  <UModal
+    v-model:open="createOpen"
+    :title="t('projects.modal.title')"
+    :description="t('projects.modal.description')"
+  >
     <template #body>
       <div class="space-y-4">
         <UAlert
@@ -142,51 +150,68 @@
           icon="i-lucide-circle-alert"
           :description="formError"
         />
-        <UFormField label="项目名称" required>
-          <UInput v-model="form.name" placeholder="例如 PlainTool" maxlength="120" class="w-full" />
+        <UFormField :label="t('projects.modal.name')" required>
+          <UInput
+            v-model="form.name"
+            :placeholder="t('projects.modal.namePlaceholder')"
+            maxlength="120"
+            class="w-full"
+          />
         </UFormField>
-        <UFormField label="描述">
-          <UTextarea v-model="form.description" :rows="3" placeholder="项目用途、仓库范围等" maxlength="4000" class="w-full" />
+        <UFormField :label="t('projects.modal.descriptionLabel')">
+          <UTextarea
+            v-model="form.description"
+            :rows="3"
+            :placeholder="t('projects.modal.descriptionPlaceholder')"
+            maxlength="4000"
+            class="w-full"
+          />
         </UFormField>
         <div class="grid gap-4 sm:grid-cols-2">
-          <UFormField label="可见性">
+          <UFormField :label="t('projects.modal.visibility')">
             <USelect v-model="form.visibility" :items="visibilityOptions" value-key="value" class="w-full" />
           </UFormField>
-          <UFormField label="定稿方式">
+          <UFormField :label="t('projects.modal.finalizeMode')">
             <USelect v-model="form.finalizeMode" :items="finalizeOptions" value-key="value" class="w-full" />
           </UFormField>
         </div>
         <div class="grid gap-4 sm:grid-cols-2">
-          <UFormField label="源语言" required hint="BCP 47，例如 en-US">
+          <UFormField :label="t('projects.modal.sourceLocale')" required :hint="t('projects.modal.sourceLocaleHint')">
             <UInput v-model="form.sourceLocale" placeholder="en-US" class="w-full" />
           </UFormField>
-          <UFormField label="参考语言" hint="可选，必须不同于源语言">
+          <UFormField :label="t('projects.modal.referenceLocale')" :hint="t('projects.modal.referenceLocaleHint')">
             <UInput v-model="form.referenceLocale" placeholder="zh-CN" class="w-full" />
           </UFormField>
         </div>
-        <UFormField label="目标语言" required hint="用逗号分隔，例如 zh-CN, ja-JP">
+        <UFormField :label="t('projects.modal.targetLocales')" required :hint="t('projects.modal.targetLocalesHint')">
           <UInput v-model="form.targetLocalesInput" placeholder="zh-CN, ja-JP" class="w-full" />
         </UFormField>
         <div v-if="form.finalizeMode === 'vote'" class="grid gap-4 sm:grid-cols-3">
-          <UFormField label="最低票数">
+          <UFormField :label="t('projects.modal.minVotes')">
             <UInput v-model.number="form.voteMinVotes" type="number" min="1" max="1000" class="w-full" />
           </UFormField>
-          <UFormField label="最低参与人数">
+          <UFormField :label="t('projects.modal.minParticipants')">
             <UInput v-model.number="form.voteMinParticipants" type="number" min="1" max="10000" class="w-full" />
           </UFormField>
-          <UFormField label="投票时长（小时）">
+          <UFormField :label="t('projects.modal.voteDuration')">
             <UInput v-model.number="form.voteDurationHours" type="number" min="1" max="2160" class="w-full" />
           </UFormField>
         </div>
-        <UFormField label="定时同步间隔（分钟）">
+        <UFormField :label="t('projects.modal.syncInterval')">
           <UInput v-model.number="form.syncIntervalMinutes" type="number" min="1" max="10080" class="w-full" />
         </UFormField>
       </div>
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton label="取消" color="neutral" variant="ghost" :disabled="saving" @click="createOpen = false" />
-        <UButton label="创建项目" :loading="saving" @click="submitCreate" />
+        <UButton
+          :label="t('common.cancel')"
+          color="neutral"
+          variant="ghost"
+          :disabled="saving"
+          @click="createOpen = false"
+        />
+        <UButton :label="t('projects.modal.create')" :loading="saving" @click="submitCreate" />
       </div>
     </template>
   </UModal>
@@ -194,6 +219,7 @@
 
 <script setup lang="ts">
 import type { Project, ProjectsResponse } from '~/types/api'
+import { useI18n } from '~/i18n'
 import { errorMessage } from '~/utils/api-error'
 import { finalizeModeLabel, visibilityLabel } from '~/utils/conditions'
 
@@ -202,6 +228,7 @@ definePageMeta({ layout: 'dashboard' })
 const api = useApi()
 const session = useAuthSession().session
 const toast = useToast()
+const { t } = useI18n()
 
 const {
   data: projectsData,
@@ -213,14 +240,14 @@ const {
 const projects = computed<Project[]>(() => projectsData.value?.projects ?? [])
 const loadError = computed(() => (error.value ? errorMessage(error.value) : ''))
 
-const visibilityOptions = [
-  { label: '所有登录用户可见', value: 'authenticated' },
-  { label: '受限项目（规则或授权）', value: 'restricted' }
-]
-const finalizeOptions = [
-  { label: '人工评审定稿', value: 'manual' },
-  { label: '按票数自动定稿', value: 'vote' }
-]
+const visibilityOptions = computed(() => [
+  { label: t('projects.options.visibility.authenticated'), value: 'authenticated' },
+  { label: t('projects.options.visibility.restricted'), value: 'restricted' }
+])
+const finalizeOptions = computed(() => [
+  { label: t('projects.options.finalize.manual'), value: 'manual' },
+  { label: t('projects.options.finalize.vote'), value: 'vote' }
+])
 
 const createOpen = ref(false)
 const saving = ref(false)
@@ -247,12 +274,12 @@ function openCreate() {
 async function submitCreate() {
   formError.value = ''
   if (!form.name.trim()) {
-    formError.value = '请输入项目名称。'
+    formError.value = t('projects.validation.name')
     return
   }
   const targetLocales = parseLocaleList(form.targetLocalesInput)
   if (targetLocales.length === 0) {
-    formError.value = '请至少填写一个目标语言。'
+    formError.value = t('projects.validation.targetLocales')
     return
   }
   saving.value = true
@@ -272,7 +299,7 @@ async function submitCreate() {
     }
     const project = await api.post<Project>('/api/v1/projects', payload)
     createOpen.value = false
-    toast.add({ title: '项目已创建', color: 'success', icon: 'i-lucide-check' })
+    toast.add({ title: t('projects.toast.created'), color: 'success', icon: 'i-lucide-check' })
     await reload()
     await navigateTo(`/projects/${project.id}`)
   } catch (err) {

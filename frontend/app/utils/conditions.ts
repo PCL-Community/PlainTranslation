@@ -1,17 +1,20 @@
 import type { RuleCondition } from '~/types/api'
+import { locale, t } from '~/i18n'
 
 export function summarizeCondition(condition: RuleCondition): string {
   switch (condition.type) {
     case 'account_age_days':
-      return `GitHub 账号注册满 ${condition.minDays ?? 0} 天`
+      return t('conditions.summaries.accountAgeDays', { days: condition.minDays ?? 0 })
     case 'email_domain':
-      return `已验证主邮箱域名${condition.includeSubdomains ? '属于' : '等于'} ${condition.domain ?? ''}${condition.includeSubdomains ? ' 或其子域' : ''}`
+      return condition.includeSubdomains
+        ? t('conditions.summaries.emailDomainSubdomains', { domain: condition.domain ?? '' })
+        : t('conditions.summaries.emailDomainExact', { domain: condition.domain ?? '' })
     case 'github_org':
-      return `属于 GitHub 组织（数字 ID ${condition.orgId ?? '?'}）`
+      return t('conditions.summaries.githubOrg', { id: condition.orgId ?? '?' })
     case 'github_team':
-      return `属于 GitHub 团队（数字 ID ${condition.teamId ?? '?'}）`
+      return t('conditions.summaries.githubTeam', { id: condition.teamId ?? '?' })
     default:
-      return '未知条件'
+      return t('conditions.unknown')
   }
 }
 
@@ -35,49 +38,49 @@ export function emptyCondition(type: RuleCondition['type']): RuleCondition {
 export function conditionTypeLabel(type: RuleCondition['type']): string {
   switch (type) {
     case 'account_age_days':
-      return '账号注册天数'
+      return t('conditions.types.accountAgeDays')
     case 'email_domain':
-      return '邮箱域名'
+      return t('conditions.types.emailDomain')
     case 'github_org':
-      return 'GitHub 组织'
+      return t('conditions.types.githubOrg')
     case 'github_team':
-      return 'GitHub 团队'
+      return t('conditions.types.githubTeam')
   }
 }
 
 export function roleLabel(role: string): string {
   switch (role) {
     case 'platform_admin':
-      return '平台管理员'
+      return t('roles.platformAdmin')
     case 'platform_reviewer':
-      return '平台评审者'
+      return t('roles.platformReviewer')
     case 'member':
-      return '项目成员'
+      return t('roles.member')
     case 'reviewer':
-      return '项目评审者'
+      return t('roles.reviewer')
     case 'manager':
-      return '项目管理者'
+      return t('roles.manager')
     default:
       return role
   }
 }
 
 export function finalizeModeLabel(mode: string): string {
-  return mode === 'vote' ? '按票数自动定稿' : '人工评审定稿'
+  return mode === 'vote' ? t('finalizeModes.vote') : t('finalizeModes.manual')
 }
 
 export function visibilityLabel(value: string): string {
-  return value === 'restricted' ? '受限项目' : '登录用户可见'
+  return value === 'restricted' ? t('visibility.restricted') : t('visibility.authenticated')
 }
 
 export function scopeLabel(scope: string): string {
   switch (scope) {
     case 'global':
-      return '全站公告'
+      return t('scopes.global')
     case 'project':
-      return '项目公告'
+      return t('scopes.project')
     case 'component':
-      return '部件公告'
+      return t('scopes.component')
     default:
       return scope
   }
@@ -86,17 +89,17 @@ export function scopeLabel(scope: string): string {
 export function syncStatusLabel(status: string | null | undefined): string {
   switch (status) {
     case 'queued':
-      return '排队中'
+      return t('syncStatus.queued')
     case 'running':
-      return '同步中'
+      return t('syncStatus.running')
     case 'succeeded':
-      return '成功'
+      return t('syncStatus.succeeded')
     case 'failed':
-      return '失败'
+      return t('syncStatus.failed')
     case 'conflict':
-      return '有冲突'
+      return t('syncStatus.conflict')
     default:
-      return '未同步'
+      return t('syncStatus.none')
   }
 }
 
@@ -120,23 +123,42 @@ export function syncStatusColor(status: string | null | undefined): 'neutral' | 
 export function unitStatusLabel(status: string): string {
   switch (status) {
     case 'untranslated':
-      return '未翻译'
+      return t('status.untranslated')
     case 'open':
-      return '征集中'
+      return t('status.open')
     case 'repo_published':
-      return '仓库已有译文'
+      return t('status.repoPublished')
     case 'pending_push':
-      return '待推送'
+      return t('status.pendingPush')
     case 'in_sync':
-      return '已同步'
+      return t('status.inSync')
     case 'stale_source':
-      return '原文已变更'
+      return t('status.staleSource')
     case 'conflict':
-      return '同步冲突'
+      return t('status.conflict')
     case 'orphan':
-      return '已废弃'
+      return t('status.orphan')
     default:
       return status
+  }
+}
+
+export function unitStatusDotClass(status: string): string {
+  switch (status) {
+    case 'open':
+      return 'bg-info'
+    case 'repo_published':
+      return 'bg-primary'
+    case 'pending_push':
+      return 'bg-warning'
+    case 'in_sync':
+      return 'bg-success'
+    case 'stale_source':
+      return 'bg-warning'
+    case 'conflict':
+      return 'bg-error'
+    default:
+      return 'bg-accented'
   }
 }
 
@@ -159,17 +181,30 @@ export function unitStatusColor(status: string): 'neutral' | 'info' | 'primary' 
   }
 }
 
+const dateFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function dateFormatter(): Intl.DateTimeFormat {
+  const key = locale.value
+  let formatter = dateFormatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(key, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    })
+    dateFormatters.set(key, formatter)
+  }
+  return formatter
+}
+
 export function formatDate(value: string | null | undefined): string {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  }).format(date)
+  return dateFormatter().format(date)
 }
 
 export function shortSha(value: string | null | undefined): string {
@@ -177,12 +212,19 @@ export function shortSha(value: string | null | undefined): string {
   return value.length > 10 ? value.slice(0, 10) : value
 }
 
-export function localeName(locale: string): string {
+const languageNames = new Map<string, Intl.DisplayNames>()
+
+export function localeName(value: string): string {
   try {
-    const names = new Intl.DisplayNames(['zh-CN'], { type: 'language' })
-    return names.of(locale) ?? locale
+    const key = locale.value
+    let names = languageNames.get(key)
+    if (!names) {
+      names = new Intl.DisplayNames([key], { type: 'language' })
+      languageNames.set(key, names)
+    }
+    return names.of(value) ?? value
   } catch {
-    return locale
+    return value
   }
 }
 

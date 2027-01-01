@@ -1,3 +1,4 @@
+import { t } from '~/i18n'
 import { ApiClientError } from '~/utils/api-error'
 
 let csrfToken: string | null = null
@@ -41,10 +42,11 @@ function normalizeError(err: unknown): ApiClientError {
     message?: string
   }
   const apiError = candidate?.data?.error
+  const status = candidate?.statusCode || candidate?.status
   return new ApiClientError(
-    apiError?.message || candidate?.statusMessage || candidate?.message || '请求失败',
+    apiError?.message || (status ? t('errors.requestFailed') : t('errors.network')),
     apiError?.code,
-    candidate?.statusCode || candidate?.status
+    status
   )
 }
 

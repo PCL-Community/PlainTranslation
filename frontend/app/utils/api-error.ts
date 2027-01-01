@@ -1,3 +1,5 @@
+import { t, te } from '~/i18n'
+
 export class ApiClientError extends Error {
   code?: string
   status?: number
@@ -11,9 +13,17 @@ export class ApiClientError extends Error {
 }
 
 export function errorMessage(err: unknown): string {
-  if (err instanceof ApiClientError) return err.message
-  if (err instanceof Error) return err.message
-  return '请求失败，请稍后重试'
+  if (err instanceof ApiClientError) {
+    if (err.code && te(`errors.codes.${err.code}`)) {
+      return t(`errors.codes.${err.code}`)
+    }
+    if (err.status && te(`errors.status.${err.status}`)) {
+      return t(`errors.status.${err.status}`)
+    }
+    return err.message || t('errors.requestFailed')
+  }
+  if (err instanceof Error) return err.message || t('errors.requestFailed')
+  return t('errors.requestFailed')
 }
 
 export function errorCode(err: unknown): string | undefined {

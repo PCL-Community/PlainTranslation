@@ -1,5 +1,9 @@
 <template>
-  <UModal v-model:open="open" :title="isEditing ? '编辑公告' : '发布公告'" :description="description">
+  <UModal
+    v-model:open="open"
+    :title="isEditing ? t('announcementModal.editTitle') : t('announcementModal.createTitle')"
+    :description="description"
+  >
     <template #body>
       <div class="space-y-4">
         <UAlert
@@ -9,26 +13,43 @@
           icon="i-lucide-circle-alert"
           :description="errorText"
         />
-        <UFormField label="标题" required>
-          <UInput v-model="form.title" placeholder="公告标题" maxlength="200" class="w-full" />
+        <UFormField :label="t('announcementModal.title')" required>
+          <UInput
+            v-model="form.title"
+            :placeholder="t('announcementModal.titlePlaceholder')"
+            maxlength="200"
+            class="w-full"
+          />
         </UFormField>
-        <UFormField label="正文（纯文本，保留换行）" required>
-          <UTextarea v-model="form.body" :rows="7" placeholder="公告内容" maxlength="20000" class="w-full" />
+        <UFormField :label="t('announcementModal.body')" required>
+          <UTextarea
+            v-model="form.body"
+            :rows="7"
+            :placeholder="t('announcementModal.bodyPlaceholder')"
+            maxlength="20000"
+            class="w-full"
+          />
         </UFormField>
-        <UFormField v-if="!isEditing" label="发布时间（可选，留空为立即发布）">
+        <UFormField v-if="!isEditing" :label="t('announcementModal.publishAt')">
           <UInput v-model="form.publishAt" type="datetime-local" class="w-full" />
         </UFormField>
-        <UFormField v-if="!isEditing" label="过期时间（可选）">
+        <UFormField v-if="!isEditing" :label="t('announcementModal.expiresAt')">
           <UInput v-model="form.expiresAt" type="datetime-local" class="w-full" />
         </UFormField>
-        <UCheckbox v-model="form.pinned" label="置顶公告" />
+        <UCheckbox v-model="form.pinned" :label="t('announcementModal.pinned')" />
       </div>
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton label="取消" color="neutral" variant="ghost" :disabled="saving" @click="open = false" />
         <UButton
-          :label="isEditing ? '保存修改' : '发布公告'"
+          :label="t('common.cancel')"
+          color="neutral"
+          variant="ghost"
+          :disabled="saving"
+          @click="open = false"
+        />
+        <UButton
+          :label="isEditing ? t('announcementModal.save') : t('announcementModal.publish')"
           :loading="saving"
           @click="submit"
         />
@@ -39,6 +60,7 @@
 
 <script setup lang="ts">
 import type { Announcement } from '~/types/api'
+import { useI18n } from '~/i18n'
 import { errorMessage } from '~/utils/api-error'
 import { scopeLabel } from '~/utils/conditions'
 
@@ -57,6 +79,7 @@ const emit = defineEmits<{
 
 const api = useApi()
 const toast = useToast()
+const { t } = useI18n()
 const saving = ref(false)
 const errorText = ref('')
 
@@ -64,8 +87,8 @@ const isEditing = computed(() => Boolean(props.announcement?.id))
 const effectiveScope = computed(() => props.announcement?.scope ?? props.scope ?? 'global')
 const description = computed(() =>
   isEditing.value
-    ? '修改标题、正文与置顶状态。'
-    : `发布${scopeLabel(effectiveScope.value)}，正文按纯文本显示。`
+    ? t('announcementModal.editDescription')
+    : t('announcementModal.createDescription', { scope: scopeLabel(effectiveScope.value) })
 )
 
 const form = reactive({
@@ -112,7 +135,7 @@ watch(open, (value) => {
 async function submit() {
   errorText.value = ''
   if (!form.title.trim() || !form.body.trim()) {
-    errorText.value = '标题和正文不能为空。'
+    errorText.value = t('announcementModal.validation')
     return
   }
   saving.value = true
@@ -136,14 +159,18 @@ async function submit() {
       if (effectiveScope.value === 'global') {
         await api.post('/api/v1/announcements', payload)
       } else if (effectiveScope.value === 'project') {
-        if (!props.projectId) throw new Error('缺少项目 ID')
+        if (!props.projectId) throw new Error(t('announcementModal.missingProject'))
         await api.post(`/api/v1/projects/${props.projectId}/announcements`, payload)
       } else {
-        if (!props.componentId) throw new Error('缺少部件 ID')
+        if (!props.componentId) throw new Error(t('announcementModal.missingComponent'))
         await api.post(`/api/v1/components/${props.componentId}/announcements`, payload)
       }
     }
-    toast.add({ title: isEditing.value ? '公告已更新' : '公告已发布', color: 'success', icon: 'i-lucide-check' })
+    toast.add({
+      title: isEditing.value ? t('announcementModal.toast.updated') : t('announcementModal.toast.created'),
+      color: 'success',
+      icon: 'i-lucide-check'
+    })
     open.value = false
     emit('saved')
   } catch (err) {

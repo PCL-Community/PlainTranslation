@@ -411,6 +411,16 @@ def main():
     )
     component_id = component["id"]
     original_remote_url = component["remoteUrl"]
+    other_component = admin.api(
+        "POST",
+        f"/api/v1/projects/{project_id}/components",
+        {
+            "name": "Other",
+            "remoteUrl": "https://github.com/example/plaintranslation-e2e-other.git",
+            "branch": "main",
+            "syncEnabled": False,
+        },
+    )
     admin.api(
         "POST",
         f"/api/v1/components/{component_id}/resource-groups",
@@ -456,6 +466,92 @@ def main():
     require(by_key["Greeting"]["status"] == "untranslated", "Greeting should start untranslated")
     require(by_key["Greeting"]["referenceText"] is None, "reference file should be absent before translation")
 
+    step("status counts and neighbor lookup return minimal scoped data")
+    counts = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/counts?targetLocale=zh-CN",
+    )
+    require(
+        counts == {"counts": {"untranslated": 2}},
+        f"initial counts should contain only non-zero statuses: {counts}",
+    )
+    search_counts = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/counts?targetLocale=zh-CN&search=Greet",
+    )
+    require(
+        search_counts == {"counts": {"untranslated": 1}},
+        f"searched counts mismatch: {search_counts}",
+    )
+    empty_counts = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/counts?targetLocale=zh-CN&search=does-not-exist",
+    )
+    require(empty_counts == {"counts": {}}, f"empty counts should be an empty map: {empty_counts}")
+    next_unit = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{greeting_id}/neighbor?targetLocale=zh-CN&status=all&direction=next",
+    )
+    require(next_unit == {"unitId": multiline_id}, f"next neighbor mismatch: {next_unit}")
+    prev_edge = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{greeting_id}/neighbor?targetLocale=zh-CN&status=all&direction=prev",
+    )
+    require(prev_edge == {"unitId": None}, f"first unit should have no previous neighbor: {prev_edge}")
+    prev_unit = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{multiline_id}/neighbor?targetLocale=zh-CN&status=all&direction=prev",
+    )
+    require(prev_unit == {"unitId": greeting_id}, f"previous neighbor mismatch: {prev_unit}")
+    last_edge = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{multiline_id}/neighbor?targetLocale=zh-CN&status=all&direction=next",
+    )
+    require(last_edge == {"unitId": None}, f"last unit should have no next neighbor: {last_edge}")
+    searched_next = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{greeting_id}/neighbor?targetLocale=zh-CN&status=all&direction=next&search=Multi",
+    )
+    require(searched_next == {"unitId": multiline_id}, f"searched neighbor mismatch: {searched_next}")
+    admin.expect_error(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{greeting_id}/neighbor?targetLocale=zh-CN&status=all&direction=sideways",
+        None,
+        400,
+    )
+    admin.expect_error(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{uuid.uuid4()}/neighbor?targetLocale=zh-CN&status=all&direction=next",
+        None,
+        404,
+    )
+    admin.expect_error(
+        "GET",
+        f"/api/v1/components/{other_component['id']}/units/{greeting_id}/neighbor?targetLocale=zh-CN&status=all&direction=next",
+        None,
+        404,
+    )
+    admin.expect_error(
+        "GET",
+        f"/api/v1/components/{component_id}/units/counts?targetLocale=fr-FR",
+        None,
+        422,
+        "invalid_target_locale",
+    )
+    admin.expect_error(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{greeting_id}/neighbor?targetLocale=fr-FR&status=all&direction=next",
+        None,
+        422,
+        "invalid_target_locale",
+    )
+    admin.expect_error(
+        "GET",
+        f"/api/v1/components/{component_id}/units/counts?targetLocale=zh-CN&search={'x' * 201}",
+        None,
+        400,
+    )
+
     step("second GitHub user joins, reads context, suggests and is blocked from self-voting")
     bob = Client("bob")
     bob_session = bob.login("mock-bob")
@@ -492,6 +588,46 @@ def main():
     require(eligible["round"]["mode"] == "vote" and eligible["round"]["state"] == "open", "vote round not opened correctly")
     require(eligible["round"]["suggestions"][0]["canVote"] is False, "author must not be allowed to vote for own suggestion")
     bob.expect_error("PUT", f"/api/v1/rounds/{round_id}/vote", {"suggestionId": suggestion_id}, 422, "self_vote_not_allowed")
+
+    step("counts and neighbors follow status changes and filtered scope")
+    updated_counts = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/counts?targetLocale=zh-CN",
+    )
+    require(
+        updated_counts == {"counts": {"open": 1, "untranslated": 1}},
+        f"counts did not reflect status change: {updated_counts}",
+    )
+    require("total" not in updated_counts, "counts payload must not include a total")
+    greeting_counts = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/counts?targetLocale=zh-CN&search=Greet",
+    )
+    require(
+        greeting_counts == {"counts": {"open": 1}},
+        f"searched counts should omit zero statuses: {greeting_counts}",
+    )
+    next_untranslated = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{greeting_id}/neighbor?targetLocale=zh-CN&status=untranslated&direction=next",
+    )
+    require(
+        next_untranslated == {"unitId": multiline_id},
+        f"neighbor search from out-of-filter unit mismatch: {next_untranslated}",
+    )
+    prev_open = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{multiline_id}/neighbor?targetLocale=zh-CN&status=open&direction=prev",
+    )
+    require(prev_open == {"unitId": greeting_id}, f"filtered previous neighbor mismatch: {prev_open}")
+    prev_untranslated = admin.api(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{multiline_id}/neighbor?targetLocale=zh-CN&status=untranslated&direction=prev",
+    )
+    require(
+        prev_untranslated == {"unitId": None},
+        f"neighbor should exclude units outside the status filter: {prev_untranslated}",
+    )
 
     step("admin votes and deadline auto-finalization pushes to Git")
     admin.api("PUT", f"/api/v1/rounds/{round_id}/vote", {"suggestionId": suggestion_id})
@@ -660,6 +796,18 @@ def main():
     require(bob.api("GET", f"/api/v1/projects/{project_id}")["id"] == project_id, "manual grant did not restore restricted access")
     admin.api("POST", f"/api/v1/grants/{grant['id']}/revoke", {})
     bob.expect_error("GET", f"/api/v1/projects/{project_id}", None, 404)
+    bob.expect_error(
+        "GET",
+        f"/api/v1/components/{component_id}/units/counts?targetLocale=zh-CN",
+        None,
+        404,
+    )
+    bob.expect_error(
+        "GET",
+        f"/api/v1/components/{component_id}/units/{greeting_id}/neighbor?targetLocale=zh-CN&status=all&direction=next",
+        None,
+        404,
+    )
 
     step("HTTPS credential is cleared when the remote origin changes")
     stored_credential = admin.api(

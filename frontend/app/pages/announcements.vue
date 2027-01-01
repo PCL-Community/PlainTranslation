@@ -1,14 +1,14 @@
 <template>
   <UDashboardPanel>
     <template #header>
-      <UDashboardNavbar title="公告">
+      <UDashboardNavbar :title="t('announcements.title')">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
         <template #right>
           <UButton
             icon="i-lucide-refresh-cw"
-            label="刷新"
+            :label="t('common.refresh')"
             color="neutral"
             variant="ghost"
             :loading="pending"
@@ -17,7 +17,7 @@
           <UButton
             v-if="session?.platform.admin"
             icon="i-lucide-plus"
-            label="发布全站公告"
+            :label="t('announcements.publishGlobal')"
             @click="openCreate"
           />
         </template>
@@ -31,23 +31,25 @@
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
-          title="无法加载公告"
+          :title="t('announcements.loadErrorTitle')"
           :description="loadError"
         >
           <template #actions>
-            <UButton label="重试" color="error" variant="subtle" @click="reload()" />
+            <UButton :label="t('common.retry')" color="error" variant="subtle" @click="reload()" />
           </template>
         </UAlert>
 
         <UCard v-if="announcements.length === 0 && !pending">
-          <div class="py-8 text-center text-sm text-muted">当前没有有效公告。</div>
+          <div class="py-8 text-center text-sm text-muted">{{ t('announcements.empty') }}</div>
         </UCard>
 
         <UCard v-for="announcement in announcements" :key="announcement.id">
           <div class="space-y-2">
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2">
-                <UBadge v-if="announcement.pinned" color="warning" variant="subtle" size="sm">置顶</UBadge>
+                <UBadge v-if="announcement.pinned" color="warning" variant="subtle" size="sm">
+                  {{ t('announcements.pinned') }}
+                </UBadge>
                 <UBadge color="neutral" variant="subtle" size="sm">{{ scopeLabel(announcement.scope) }}</UBadge>
                 <UBadge v-if="announcement.projectName" color="neutral" variant="outline" size="sm">
                   {{ announcement.projectName }}<span v-if="announcement.componentName"> / {{ announcement.componentName }}</span>
@@ -59,7 +61,7 @@
                   color="neutral"
                   variant="ghost"
                   size="xs"
-                  aria-label="编辑公告"
+                  :aria-label="t('announcements.edit')"
                   @click="openEdit(announcement)"
                 />
                 <UButton
@@ -67,7 +69,7 @@
                   color="error"
                   variant="ghost"
                   size="xs"
-                  aria-label="归档公告"
+                  :aria-label="t('announcements.archive')"
                   @click="archiveAnnouncement(announcement)"
                 />
               </div>
@@ -75,8 +77,10 @@
             <h2 class="text-base font-semibold text-default">{{ announcement.title }}</h2>
             <p class="pt-prose text-sm text-muted">{{ announcement.body }}</p>
             <div class="text-xs text-muted">
-              发布于 {{ formatDate(announcement.publishedAt) }}
-              <span v-if="announcement.expiresAt"> · 过期于 {{ formatDate(announcement.expiresAt) }}</span>
+              {{ t('announcements.publishedAt', { date: formatDate(announcement.publishedAt) }) }}
+              <span v-if="announcement.expiresAt">
+                · {{ t('announcements.expiresAt', { date: formatDate(announcement.expiresAt) }) }}
+              </span>
             </div>
           </div>
         </UCard>
@@ -96,6 +100,7 @@
 
 <script setup lang="ts">
 import type { AnnouncementsResponse, Announcement } from '~/types/api'
+import { useI18n } from '~/i18n'
 import { errorMessage } from '~/utils/api-error'
 import { formatDate, scopeLabel } from '~/utils/conditions'
 
@@ -104,6 +109,7 @@ definePageMeta({ layout: 'dashboard' })
 const api = useApi()
 const toast = useToast()
 const session = useAuthSession().session
+const { t } = useI18n()
 
 const {
   data,
@@ -129,13 +135,23 @@ function openEdit(announcement: Announcement) {
 }
 
 async function archiveAnnouncement(announcement: Announcement) {
-  if (typeof window !== 'undefined' && !window.confirm(`确认归档公告“${announcement.title}”？`)) return
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm(t('announcements.archiveConfirm', { title: announcement.title }))
+  ) {
+    return
+  }
   try {
     await api.del(`/api/v1/announcements/${announcement.id}`, {})
-    toast.add({ title: '公告已归档', color: 'success', icon: 'i-lucide-check' })
+    toast.add({ title: t('announcements.archived'), color: 'success', icon: 'i-lucide-check' })
     await reload()
   } catch (err) {
-    toast.add({ title: '归档失败', description: errorMessage(err), color: 'error', icon: 'i-lucide-circle-alert' })
+    toast.add({
+      title: t('announcements.archiveFailed'),
+      description: errorMessage(err),
+      color: 'error',
+      icon: 'i-lucide-circle-alert'
+    })
   }
 }
 </script>

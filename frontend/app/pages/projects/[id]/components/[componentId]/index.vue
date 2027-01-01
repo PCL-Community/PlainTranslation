@@ -1,7 +1,7 @@
 <template>
   <UDashboardPanel>
     <template #header>
-      <UDashboardNavbar :title="component?.name || '部件详情'">
+      <UDashboardNavbar :title="component?.name || t('component.titleFallback')">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -9,7 +9,7 @@
           <UButton
             :to="`/projects/${projectId}`"
             icon="i-lucide-arrow-left"
-            label="返回项目"
+            :label="t('common.backToProject')"
             color="neutral"
             variant="ghost"
           />
@@ -17,7 +17,7 @@
             v-if="component && project && project.targetLocales.length > 0"
             :to="`/projects/${projectId}/components/${componentId}/translate`"
             icon="i-lucide-languages"
-            label="进入翻译"
+            :label="t('component.translate')"
           />
         </template>
       </UDashboardNavbar>
@@ -30,11 +30,11 @@
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
-          title="无法加载部件"
+          :title="t('component.loadErrorTitle')"
           :description="loadError"
         >
           <template #actions>
-            <UButton label="重试" color="error" variant="subtle" @click="reload()" />
+            <UButton :label="t('common.retry')" color="error" variant="subtle" @click="reload()" />
           </template>
         </UAlert>
 
@@ -45,30 +45,40 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <UBadge color="neutral" variant="subtle">{{ component.gitScheme.toUpperCase() }}</UBadge>
                   <UBadge :color="component.syncEnabled ? 'success' : 'warning'" variant="subtle">
-                    {{ component.syncEnabled ? '同步已启用' : '同步已暂停' }}
+                    {{ component.syncEnabled ? t('component.syncEnabled') : t('component.syncPaused') }}
                   </UBadge>
                   <UBadge :color="component.credential ? 'neutral' : 'warning'" variant="subtle">
-                    {{ component.credential ? (component.credential.type === 'sshKey' ? 'SSH 密钥' : 'HTTPS 凭据') : '未配置凭据' }}
+                    {{
+                      component.credential
+                        ? component.credential.type === 'sshKey'
+                          ? t('component.credentialSsh')
+                          : t('component.credentialHttps')
+                        : t('component.credentialMissing')
+                    }}
                   </UBadge>
-                  <UBadge v-if="component.resyncRequested" color="info" variant="subtle">已排队后续同步</UBadge>
+                  <UBadge v-if="component.resyncRequested" color="info" variant="subtle">
+                    {{ t('component.resyncQueued') }}
+                  </UBadge>
                 </div>
                 <div class="pt-code text-sm text-default">{{ component.remoteUrl }}</div>
                 <div class="text-sm text-muted">
-                  分支：<span class="font-mono text-default">{{ component.branch }}</span>
+                  {{ t('component.branch', { branch: component.branch }) }}
                 </div>
-                <div class="text-xs text-muted">最近更新：{{ formatDate(component.updatedAt) }}</div>
+                <div class="text-xs text-muted">
+                  {{ t('component.updatedAt', { date: formatDate(component.updatedAt) }) }}
+                </div>
               </div>
               <div v-if="component.capabilities.canManage" class="flex flex-wrap gap-2">
                 <UButton
                   icon="i-lucide-play"
-                  label="立即同步"
+                  :label="t('component.syncNow')"
                   :loading="syncing"
                   :disabled="!component.syncEnabled"
                   @click="triggerSync"
                 />
                 <UButton
                   :icon="component.syncEnabled ? 'i-lucide-pause' : 'i-lucide-play-circle'"
-                  :label="component.syncEnabled ? '暂停同步' : '恢复同步'"
+                  :label="component.syncEnabled ? t('component.pauseSync') : t('component.resumeSync')"
                   color="neutral"
                   variant="subtle"
                   @click="toggleSync"
@@ -80,48 +90,77 @@
           <UCard v-if="component.capabilities.canManage">
             <template #header>
               <div>
-                <h2 class="text-base font-semibold text-default">仓库凭据</h2>
+                <h2 class="text-base font-semibold text-default">{{ t('component.credentials.title') }}</h2>
                 <p class="text-sm text-muted">
-                  凭据会在服务端加密保存，保存后不会再次返回明文。导入公开仓库可先不配置凭据；写回译文需要对应方案的写权限凭据。
+                  {{ t('component.credentials.description') }}
                 </p>
               </div>
             </template>
             <div class="space-y-4">
-              <UAlert v-if="credentialError" color="error" variant="subtle" icon="i-lucide-circle-alert" :description="credentialError" />
-              <div v-if="component.credential" class="rounded-lg border border-default p-3 space-y-2">
+              <UAlert
+                v-if="credentialError"
+                color="error"
+                variant="subtle"
+                icon="i-lucide-circle-alert"
+                :description="credentialError"
+              />
+              <div v-if="component.credential" class="space-y-2 rounded-lg border border-default p-3">
                 <div class="flex flex-wrap items-center gap-2 text-sm">
-                  <UBadge color="primary" variant="subtle">{{ component.credential.type === 'sshKey' ? 'SSH 密钥' : 'HTTPS 凭据' }}</UBadge>
-                  <span v-if="component.credential.username" class="text-muted">用户名：<span class="font-mono text-default">{{ component.credential.username }}</span></span>
-                  <span class="text-muted">更新于 {{ formatDate(component.credential.updatedAt) }}</span>
-                  <span v-if="component.credential.lastUsedAt" class="text-muted">最近使用 {{ formatDate(component.credential.lastUsedAt) }}</span>
+                  <UBadge color="primary" variant="subtle">
+                    {{
+                      component.credential.type === 'sshKey'
+                        ? t('component.credentialSsh')
+                        : t('component.credentialHttps')
+                    }}
+                  </UBadge>
+                  <span v-if="component.credential.username" class="text-muted">
+                    {{ t('component.credentials.username', { username: component.credential.username }) }}
+                  </span>
+                  <span class="text-muted">
+                    {{ t('component.credentials.updatedAt', { date: formatDate(component.credential.updatedAt) }) }}
+                  </span>
+                  <span v-if="component.credential.lastUsedAt" class="text-muted">
+                    {{ t('component.credentials.lastUsedAt', { date: formatDate(component.credential.lastUsedAt) }) }}
+                  </span>
                 </div>
                 <template v-if="component.credential.type === 'sshKey'">
-                  <div class="text-xs text-muted">指纹：<span class="font-mono">{{ component.credential.sshFingerprint }}</span></div>
+                  <div class="text-xs text-muted">
+                    {{ t('component.credentials.fingerprint', { fingerprint: component.credential.sshFingerprint ?? '—' }) }}
+                  </div>
                   <pre class="pt-code max-h-32 overflow-auto rounded-md bg-elevated p-2 text-xs text-default">{{ component.credential.sshPublicKey }}</pre>
                   <UButton
                     icon="i-lucide-copy"
-                    label="复制 SSH 公钥"
+                    :label="t('component.credentials.copySsh')"
                     color="neutral"
                     variant="subtle"
                     size="xs"
-                    @click="copyText(component.credential.sshPublicKey || '', 'SSH 公钥已复制')"
+                    @click="copyText(component.credential.sshPublicKey || '', t('component.toast.sshCopied'))"
                   />
                   <p class="text-xs text-muted">
-                    请把此公钥添加为仓库的写权限 Deploy Key（不要勾选写权限以外的权限），并在平台管理中固定该 SSH 主机的 known_hosts 主机密钥。
+                    {{ t('component.credentials.sshHint') }}
                   </p>
                 </template>
               </div>
 
               <template v-if="component.gitScheme === 'https'">
                 <div class="grid gap-3 md:grid-cols-[220px_1fr_auto] md:items-end">
-                  <UFormField label="用户名">
-                    <UInput v-model="httpsForm.username" placeholder="x-access-token" class="w-full" />
+                  <UFormField :label="t('component.credentials.usernameLabel')">
+                    <UInput
+                      v-model="httpsForm.username"
+                      :placeholder="t('component.credentials.usernamePlaceholder')"
+                      class="w-full"
+                    />
                   </UFormField>
-                  <UFormField label="令牌 / 密码" hint="不会显示或存储明文">
-                    <UInput v-model="httpsForm.token" type="password" placeholder="GitHub Fine-grained PAT 或 Git 密码" class="w-full" />
+                  <UFormField :label="t('component.credentials.tokenLabel')" :hint="t('component.credentials.tokenHint')">
+                    <UInput
+                      v-model="httpsForm.token"
+                      type="password"
+                      :placeholder="t('component.credentials.tokenPlaceholder')"
+                      class="w-full"
+                    />
                   </UFormField>
                   <UButton
-                    label="保存 HTTPS 凭据"
+                    :label="t('component.credentials.saveHttps')"
                     :loading="savingCredential"
                     @click="saveHttpsCredential"
                   />
@@ -131,11 +170,11 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <UButton
                     icon="i-lucide-key-round"
-                    label="重新生成 Ed25519 SSH 密钥"
+                    :label="t('component.credentials.regenerateSsh')"
                     :loading="savingCredential"
                     @click="generateSshKey"
                   />
-                  <span class="text-xs text-muted">重新生成后需要把新公钥添加到仓库并移除旧公钥。</span>
+                  <span class="text-xs text-muted">{{ t('component.credentials.regenerateHint') }}</span>
                 </div>
               </template>
             </div>
@@ -144,19 +183,19 @@
           <section class="space-y-3">
             <div class="flex items-center justify-between gap-2">
               <div>
-                <h2 class="text-base font-semibold text-default">资源组与文件映射</h2>
-                <p class="text-sm text-muted">每个资源组显式映射源语言、参考语言和各目标语言到仓库相对路径，不依赖命名猜测。</p>
+                <h2 class="text-base font-semibold text-default">{{ t('component.groups.title') }}</h2>
+                <p class="text-sm text-muted">{{ t('component.groups.description') }}</p>
               </div>
               <UButton
                 v-if="component.capabilities.canManage"
                 icon="i-lucide-plus"
-                label="添加资源组"
+                :label="t('component.groups.add')"
                 @click="openGroupCreate"
               />
             </div>
             <UCard v-if="resourceGroups.length === 0">
               <div class="py-6 text-center text-sm text-muted">
-                还没有资源组。至少需要为资源组映射源语言文件路径；缺失的目标语言文件会在首次导出时由源文件生成。
+                {{ t('component.groups.empty') }}
               </div>
             </UCard>
             <div v-else class="grid gap-4 lg:grid-cols-2">
@@ -170,7 +209,7 @@
                       color="neutral"
                       variant="ghost"
                       size="xs"
-                      aria-label="编辑资源组"
+                      :aria-label="t('component.groups.edit')"
                       @click="openGroupEdit(group)"
                     />
                   </div>
@@ -192,9 +231,9 @@
           </section>
 
           <section class="space-y-3">
-            <h2 class="text-base font-semibold text-default">同步记录</h2>
+            <h2 class="text-base font-semibold text-default">{{ t('component.syncRuns.title') }}</h2>
             <UCard v-if="syncRuns.length === 0">
-              <div class="py-6 text-center text-sm text-muted">还没有同步记录。点击“立即同步”或等待定时同步。</div>
+              <div class="py-6 text-center text-sm text-muted">{{ t('component.syncRuns.empty') }}</div>
             </UCard>
             <UCard v-else>
               <div class="divide-y divide-default">
@@ -203,16 +242,22 @@
                     <UBadge :color="syncStatusColor(run.status)" variant="subtle">{{ syncStatusLabel(run.status) }}</UBadge>
                     <UBadge color="neutral" variant="outline" size="sm">{{ triggerLabel(run.trigger) }}</UBadge>
                     <span class="text-xs text-muted">{{ formatDate(run.createdAt) }}</span>
-                    <span v-if="run.phase" class="text-xs text-muted">阶段：{{ run.phase }}</span>
+                    <span v-if="run.phase" class="text-xs text-muted">
+                      {{ t('component.syncRuns.phase', { phase: run.phase }) }}
+                    </span>
                   </div>
                   <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-                    <span>扫描文件 {{ run.filesScanned }}</span>
-                    <span>更新单元 {{ run.unitsUpdated }}</span>
-                    <span>推送定稿 {{ run.finalsPushed }}</span>
-                    <span v-if="run.pushedCommitSha">提交：<span class="font-mono text-default">{{ shortSha(run.pushedCommitSha) }}</span></span>
+                    <span>{{ t('component.syncRuns.filesScanned', { count: run.filesScanned }) }}</span>
+                    <span>{{ t('component.syncRuns.unitsUpdated', { count: run.unitsUpdated }) }}</span>
+                    <span>{{ t('component.syncRuns.finalsPushed', { count: run.finalsPushed }) }}</span>
+                    <span v-if="run.pushedCommitSha">
+                      {{ t('component.syncRuns.commit', { sha: shortSha(run.pushedCommitSha) }) }}
+                    </span>
                   </div>
                   <p v-if="run.message" class="pt-prose text-sm text-muted">{{ run.message }}</p>
-                  <p v-if="run.errorCode" class="text-xs text-muted">错误码：<span class="font-mono">{{ run.errorCode }}</span></p>
+                  <p v-if="run.errorCode" class="text-xs text-muted">
+                    {{ t('component.syncRuns.errorCode', { code: run.errorCode }) }}
+                  </p>
                 </div>
               </div>
             </UCard>
@@ -220,11 +265,11 @@
 
           <section class="space-y-3">
             <div>
-              <h2 class="text-base font-semibold text-default">同步冲突</h2>
-              <p class="text-sm text-muted">仓库中同一节点在平台定稿后被外部修改时，不会自动覆盖，需要评审者决定接受仓库版本或重新应用平台版本。</p>
+              <h2 class="text-base font-semibold text-default">{{ t('component.conflicts.title') }}</h2>
+              <p class="text-sm text-muted">{{ t('component.conflicts.description') }}</p>
             </div>
             <UCard v-if="conflicts.length === 0">
-              <div class="py-6 text-center text-sm text-muted">当前没有未解决的冲突。</div>
+              <div class="py-6 text-center text-sm text-muted">{{ t('component.conflicts.empty') }}</div>
             </UCard>
             <UCard v-for="conflict in conflicts" :key="conflict.id">
               <div class="space-y-3">
@@ -232,22 +277,26 @@
                   <UBadge color="error" variant="subtle">{{ unitStatusLabel('conflict') }}</UBadge>
                   <span class="font-mono text-sm font-medium text-default">{{ conflict.key }}</span>
                   <UBadge color="info" variant="outline" size="sm">{{ conflict.locale }}</UBadge>
-                  <span class="text-xs text-muted">检测于 {{ formatDate(conflict.createdAt) }}</span>
+                  <span class="text-xs text-muted">
+                    {{ t('component.conflicts.detectedAt', { date: formatDate(conflict.createdAt) }) }}
+                  </span>
                 </div>
                 <div class="grid gap-3 md:grid-cols-2">
                   <div class="rounded-lg border border-default p-3">
-                    <div class="mb-1 text-xs font-medium text-muted">平台待推送译文</div>
+                    <div class="mb-1 text-xs font-medium text-muted">{{ t('component.conflicts.platformText') }}</div>
                     <div class="pt-code text-sm text-default">{{ conflict.platformText }}</div>
                   </div>
                   <div class="rounded-lg border border-default p-3">
-                    <div class="mb-1 text-xs font-medium text-muted">仓库当前内容</div>
-                    <div class="pt-code text-sm text-default">{{ conflict.observedText ?? '（文件或节点已不存在）' }}</div>
+                    <div class="mb-1 text-xs font-medium text-muted">{{ t('component.conflicts.repoText') }}</div>
+                    <div class="pt-code text-sm text-default">
+                      {{ conflict.observedText ?? t('component.conflicts.missingNode') }}
+                    </div>
                   </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                   <UButton
                     v-if="component.capabilities.canReview"
-                    label="接受仓库版本"
+                    :label="t('component.conflicts.acceptRepo')"
                     color="neutral"
                     variant="subtle"
                     size="sm"
@@ -255,13 +304,15 @@
                   />
                   <UButton
                     v-if="component.capabilities.canReview"
-                    label="重新应用平台版本"
+                    :label="t('component.conflicts.reapplyFinal')"
                     color="warning"
                     variant="subtle"
                     size="sm"
                     @click="resolveConflict(conflict, 'reapplyFinal')"
                   />
-                  <span v-if="conflict.commitSha" class="text-xs text-muted">远端提交 <span class="font-mono">{{ shortSha(conflict.commitSha) }}</span></span>
+                  <span v-if="conflict.commitSha" class="text-xs text-muted">
+                    {{ t('component.conflicts.remoteCommit', { sha: shortSha(conflict.commitSha) }) }}
+                  </span>
                 </div>
               </div>
             </UCard>
@@ -270,36 +321,54 @@
           <section class="space-y-3">
             <div class="flex items-center justify-between gap-2">
               <div>
-                <h2 class="text-base font-semibold text-default">部件公告</h2>
-                <p class="text-sm text-muted">只针对当前部件的公告，会显示在翻译工作台和项目公告页。</p>
+                <h2 class="text-base font-semibold text-default">{{ t('component.announcements.title') }}</h2>
+                <p class="text-sm text-muted">{{ t('component.announcements.description') }}</p>
               </div>
               <UButton
                 v-if="component.capabilities.canManage"
                 icon="i-lucide-plus"
-                label="发布部件公告"
+                :label="t('component.announcements.publish')"
                 color="neutral"
                 variant="subtle"
                 @click="openAnnouncementCreate"
               />
             </div>
             <UCard v-if="componentAnnouncements.length === 0">
-              <div class="py-6 text-center text-sm text-muted">暂无部件公告。</div>
+              <div class="py-6 text-center text-sm text-muted">{{ t('component.announcements.empty') }}</div>
             </UCard>
             <UCard v-for="announcement in componentAnnouncements" :key="announcement.id">
               <div class="space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-2">
-                    <UBadge v-if="announcement.pinned" color="warning" variant="subtle" size="sm">置顶</UBadge>
+                    <UBadge v-if="announcement.pinned" color="warning" variant="subtle" size="sm">
+                      {{ t('announcements.pinned') }}
+                    </UBadge>
                     <UBadge color="neutral" variant="subtle" size="sm">{{ scopeLabel(announcement.scope) }}</UBadge>
                     <h3 class="text-sm font-semibold text-default">{{ announcement.title }}</h3>
                   </div>
                   <div v-if="announcement.canManage" class="flex gap-1">
-                    <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="xs" aria-label="编辑公告" @click="openAnnouncementEdit(announcement)" />
-                    <UButton icon="i-lucide-archive" color="error" variant="ghost" size="xs" aria-label="归档公告" @click="archiveAnnouncement(announcement)" />
+                    <UButton
+                      icon="i-lucide-pencil"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                      :aria-label="t('announcements.edit')"
+                      @click="openAnnouncementEdit(announcement)"
+                    />
+                    <UButton
+                      icon="i-lucide-archive"
+                      color="error"
+                      variant="ghost"
+                      size="xs"
+                      :aria-label="t('announcements.archive')"
+                      @click="archiveAnnouncement(announcement)"
+                    />
                   </div>
                 </div>
                 <p class="pt-prose text-sm text-muted">{{ announcement.body }}</p>
-                <div class="text-xs text-muted">发布于 {{ formatDate(announcement.publishedAt) }}</div>
+                <div class="text-xs text-muted">
+                  {{ t('announcements.publishedAt', { date: formatDate(announcement.publishedAt) }) }}
+                </div>
               </div>
             </UCard>
           </section>
@@ -308,34 +377,76 @@
     </template>
   </UDashboardPanel>
 
-  <UModal v-model:open="groupModalOpen" :title="editingGroup ? '编辑资源组' : '新增资源组'" description="显式映射一种语言到仓库内的一个 ResourceDictionary 文件路径。">
+  <UModal
+    v-model:open="groupModalOpen"
+    :title="editingGroup ? t('component.groupModal.editTitle') : t('component.groupModal.createTitle')"
+    :description="t('component.groupModal.description')"
+  >
     <template #body>
       <div class="space-y-4">
-        <UAlert v-if="groupError" color="error" variant="subtle" icon="i-lucide-circle-alert" :description="groupError" />
-        <UFormField label="资源组名称" required>
-          <UInput v-model="groupForm.name" placeholder="例如 Strings" maxlength="120" class="w-full" />
+        <UAlert
+          v-if="groupError"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-circle-alert"
+          :description="groupError"
+        />
+        <UFormField :label="t('component.groupModal.name')" required>
+          <UInput
+            v-model="groupForm.name"
+            :placeholder="t('component.groupModal.namePlaceholder')"
+            maxlength="120"
+            class="w-full"
+          />
         </UFormField>
         <div class="space-y-3">
           <div class="flex items-center justify-between">
-            <div class="text-sm font-medium text-default">语言与仓库文件路径</div>
-            <UButton icon="i-lucide-plus" label="添加语言" color="neutral" variant="subtle" size="xs" @click="addFileRow" />
+            <div class="text-sm font-medium text-default">{{ t('component.groupModal.files') }}</div>
+            <UButton
+              icon="i-lucide-plus"
+              :label="t('component.groupModal.addLanguage')"
+              color="neutral"
+              variant="subtle"
+              size="xs"
+              @click="addFileRow"
+            />
           </div>
           <div v-for="(row, index) in groupForm.files" :key="index" class="grid gap-2 rounded-lg border border-default p-3 md:grid-cols-[160px_1fr_auto] md:items-end">
-            <UFormField label="语言">
+            <UFormField :label="t('component.groupModal.language')">
               <USelect v-model="row.locale" :items="localeOptions" value-key="value" class="w-full" />
             </UFormField>
-            <UFormField label="仓库相对路径" hint="不要以 / 开头，不要包含 ..">
-              <UInput v-model="row.repoPath" placeholder="Resources/Strings.zh-CN.xaml" class="w-full" />
+            <UFormField :label="t('component.groupModal.repoPath')" :hint="t('component.groupModal.repoPathHint')">
+              <UInput
+                v-model="row.repoPath"
+                :placeholder="t('component.groupModal.repoPathPlaceholder')"
+                class="w-full"
+              />
             </UFormField>
-            <UButton icon="i-lucide-trash-2" color="error" variant="ghost" aria-label="删除语言映射" @click="removeFileRow(index)" />
+            <UButton
+              icon="i-lucide-trash-2"
+              color="error"
+              variant="ghost"
+              :aria-label="t('component.groupModal.removeLanguage')"
+              @click="removeFileRow(index)"
+            />
           </div>
         </div>
       </div>
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton label="取消" color="neutral" variant="ghost" :disabled="savingGroup" @click="groupModalOpen = false" />
-        <UButton :label="editingGroup ? '保存资源组' : '创建资源组'" :loading="savingGroup" @click="submitGroup" />
+        <UButton
+          :label="t('common.cancel')"
+          color="neutral"
+          variant="ghost"
+          :disabled="savingGroup"
+          @click="groupModalOpen = false"
+        />
+        <UButton
+          :label="editingGroup ? t('component.groupModal.save') : t('component.groupModal.create')"
+          :loading="savingGroup"
+          @click="submitGroup"
+        />
       </div>
     </template>
   </UModal>
@@ -364,6 +475,7 @@ import type {
   SyncRunsResponse,
   SyncTriggerResponse
 } from '~/types/api'
+import { useI18n } from '~/i18n'
 import { errorMessage } from '~/utils/api-error'
 import {
   formatDate,
@@ -378,6 +490,7 @@ definePageMeta({ layout: 'dashboard' })
 const route = useRoute()
 const api = useApi()
 const toast = useToast()
+const { t } = useI18n()
 const projectId = computed(() => String(route.params.id))
 const componentId = computed(() => String(route.params.componentId))
 
@@ -391,7 +504,7 @@ async function loadAll() {
     api.get<AnnouncementsResponse>(`/api/v1/projects/${projectId.value}/announcements`)
   ])
   const component = componentsRes.components.find((c) => c.id === componentId.value)
-  if (!component) throw new Error('部件不存在或无权访问')
+  if (!component) throw new Error(t('component.notFound'))
   return {
     project,
     component,
@@ -426,7 +539,7 @@ const localeOptions = computed(() => {
   const p = project.value
   if (!p) return []
   return p.locales.map((item) => ({
-    label: `${item.locale}${item.locale === p.sourceLocale ? ' · 源语言' : ''}${item.locale === p.referenceLocale ? ' · 参考语言' : ''}${item.isTarget ? ' · 目标语言' : ''}`,
+    label: `${item.locale}${item.locale === p.sourceLocale ? ` · ${t('component.localeOptions.source')}` : ''}${item.locale === p.referenceLocale ? ` · ${t('component.localeOptions.reference')}` : ''}${item.isTarget ? ` · ${t('component.localeOptions.target')}` : ''}`,
     value: item.locale
   }))
 })
@@ -441,14 +554,19 @@ async function triggerSync() {
   try {
     const result = await api.post<SyncTriggerResponse>(`/api/v1/components/${componentId.value}/sync`, {})
     toast.add({
-      title: result.coalesced ? '同步任务已合并排队' : '同步任务已排队',
-      description: '同步器会在后台拉取并处理待推送定稿，稍后刷新查看结果。',
+      title: result.coalesced ? t('component.toast.syncCoalesced') : t('component.toast.syncQueued'),
+      description: t('component.toast.syncQueuedDescription'),
       color: 'success',
       icon: 'i-lucide-refresh-cw'
     })
     await reload()
   } catch (err) {
-    toast.add({ title: '触发同步失败', description: errorMessage(err), color: 'error', icon: 'i-lucide-circle-alert' })
+    toast.add({
+      title: t('component.toast.syncFailed'),
+      description: errorMessage(err),
+      color: 'error',
+      icon: 'i-lucide-circle-alert'
+    })
   } finally {
     syncing.value = false
   }
@@ -460,17 +578,26 @@ async function toggleSync() {
     await api.patch(`/api/v1/components/${componentId.value}`, {
       syncEnabled: !component.value.syncEnabled
     })
-    toast.add({ title: component.value.syncEnabled ? '同步已暂停' : '同步已恢复', color: 'success', icon: 'i-lucide-check' })
+    toast.add({
+      title: component.value.syncEnabled ? t('component.toast.syncPaused') : t('component.toast.syncResumed'),
+      color: 'success',
+      icon: 'i-lucide-check'
+    })
     await reload()
   } catch (err) {
-    toast.add({ title: '更新同步开关失败', description: errorMessage(err), color: 'error', icon: 'i-lucide-circle-alert' })
+    toast.add({
+      title: t('component.toast.syncToggleFailed'),
+      description: errorMessage(err),
+      color: 'error',
+      icon: 'i-lucide-circle-alert'
+    })
   }
 }
 
 async function saveHttpsCredential() {
   credentialError.value = ''
   if (!httpsForm.username.trim() || !httpsForm.token) {
-    credentialError.value = '请填写用户名和令牌。'
+    credentialError.value = t('component.validation.credentials')
     return
   }
   savingCredential.value = true
@@ -481,7 +608,7 @@ async function saveHttpsCredential() {
       token: httpsForm.token
     })
     httpsForm.token = ''
-    toast.add({ title: 'HTTPS 凭据已加密保存', color: 'success', icon: 'i-lucide-check' })
+    toast.add({ title: t('component.toast.credentialSaved'), color: 'success', icon: 'i-lucide-check' })
     await reload()
   } catch (err) {
     credentialError.value = errorMessage(err)
@@ -495,7 +622,12 @@ async function generateSshKey() {
   savingCredential.value = true
   try {
     await api.put(`/api/v1/components/${componentId.value}/credential`, { type: 'sshKey' })
-    toast.add({ title: 'SSH 密钥已生成', description: '请复制公钥并添加为仓库写权限 Deploy Key。', color: 'success', icon: 'i-lucide-key-round' })
+    toast.add({
+      title: t('component.toast.sshGenerated'),
+      description: t('component.toast.sshGeneratedDescription'),
+      color: 'success',
+      icon: 'i-lucide-key-round'
+    })
     await reload()
   } catch (err) {
     credentialError.value = errorMessage(err)
@@ -509,7 +641,7 @@ async function copyText(text: string, title: string) {
     await navigator.clipboard.writeText(text)
     toast.add({ title, color: 'success', icon: 'i-lucide-copy' })
   } catch {
-    toast.add({ title: '复制失败，请手动选择文本复制', color: 'warning', icon: 'i-lucide-triangle-alert' })
+    toast.add({ title: t('common.copyFailed'), color: 'warning', icon: 'i-lucide-triangle-alert' })
   }
 }
 
@@ -550,14 +682,14 @@ function openGroupEdit(group: ResourceGroup) {
 async function submitGroup() {
   groupError.value = ''
   if (!groupForm.name.trim() && !editingGroup.value) {
-    groupError.value = '请输入资源组名称。'
+    groupError.value = t('component.validation.groupName')
     return
   }
   const files = groupForm.files
     .filter((f) => f.locale && f.repoPath.trim())
     .map((f) => ({ locale: f.locale, repoPath: f.repoPath.trim() }))
   if (files.length === 0) {
-    groupError.value = '至少需要配置一条语言文件映射（必须包含源语言）。'
+    groupError.value = t('component.validation.groupFiles')
     return
   }
   savingGroup.value = true
@@ -570,7 +702,11 @@ async function submitGroup() {
       await api.post(`/api/v1/components/${componentId.value}/resource-groups`, payload)
     }
     groupModalOpen.value = false
-    toast.add({ title: editingGroup.value ? '资源组已更新' : '资源组已创建', color: 'success', icon: 'i-lucide-check' })
+    toast.add({
+      title: editingGroup.value ? t('component.toast.groupUpdated') : t('component.toast.groupCreated'),
+      color: 'success',
+      icon: 'i-lucide-check'
+    })
     await reload()
   } catch (err) {
     groupError.value = errorMessage(err)
@@ -580,14 +716,40 @@ async function submitGroup() {
 }
 
 async function resolveConflict(conflict: ConflictListItem, resolution: 'acceptRepo' | 'reapplyFinal') {
-  const label = resolution === 'acceptRepo' ? '接受仓库版本（撤销平台待推送定稿）' : '重新应用平台版本（基于当前仓库内容重新提交定稿）'
-  if (typeof window !== 'undefined' && !window.confirm(`确认对 ${conflict.key}（${conflict.locale}）执行“${label}”？`)) return
+  const action =
+    resolution === 'acceptRepo'
+      ? t('component.conflictActions.acceptRepo')
+      : t('component.conflictActions.reapplyFinal')
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm(
+      t('component.conflictConfirm', {
+        key: conflict.key,
+        locale: conflict.locale,
+        action
+      })
+    )
+  ) {
+    return
+  }
   try {
     await api.post(`/api/v1/conflicts/${conflict.id}/resolve`, { resolution })
-    toast.add({ title: resolution === 'acceptRepo' ? '已接受仓库版本' : '已重新应用平台版本，导出已排队', color: 'success', icon: 'i-lucide-check' })
+    toast.add({
+      title:
+        resolution === 'acceptRepo'
+          ? t('component.toast.conflictAccepted')
+          : t('component.toast.conflictReapplied'),
+      color: 'success',
+      icon: 'i-lucide-check'
+    })
     await reload()
   } catch (err) {
-    toast.add({ title: '解决冲突失败', description: errorMessage(err), color: 'error', icon: 'i-lucide-circle-alert' })
+    toast.add({
+      title: t('component.toast.conflictFailed'),
+      description: errorMessage(err),
+      color: 'error',
+      icon: 'i-lucide-circle-alert'
+    })
   }
 }
 
@@ -605,20 +767,30 @@ function openAnnouncementEdit(announcement: Announcement) {
 }
 
 async function archiveAnnouncement(announcement: Announcement) {
-  if (typeof window !== 'undefined' && !window.confirm(`确认归档公告“${announcement.title}”？`)) return
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm(t('announcements.archiveConfirm', { title: announcement.title }))
+  ) {
+    return
+  }
   try {
     await api.del(`/api/v1/announcements/${announcement.id}`, {})
-    toast.add({ title: '公告已归档', color: 'success', icon: 'i-lucide-check' })
+    toast.add({ title: t('announcements.archived'), color: 'success', icon: 'i-lucide-check' })
     await reload()
   } catch (err) {
-    toast.add({ title: '归档失败', description: errorMessage(err), color: 'error', icon: 'i-lucide-circle-alert' })
+    toast.add({
+      title: t('announcements.archiveFailed'),
+      description: errorMessage(err),
+      color: 'error',
+      icon: 'i-lucide-circle-alert'
+    })
   }
 }
 
 function triggerLabel(trigger: string): string {
-  if (trigger === 'manual') return '手动'
-  if (trigger === 'export') return '定稿导出'
-  if (trigger === 'periodic') return '定时'
+  if (trigger === 'manual') return t('component.triggers.manual')
+  if (trigger === 'export') return t('component.triggers.export')
+  if (trigger === 'periodic') return t('component.triggers.periodic')
   return trigger
 }
 </script>
