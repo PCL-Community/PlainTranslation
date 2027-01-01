@@ -6,14 +6,13 @@ PlainTranslation 是一个面向 WPF 和 Avalonia `ResourceDictionary`（`.xaml`
 
 ## 部署
 
-镜像发布在 GitHub Packages：
+项目镜像发布在 GitHub Packages：
 
-- `ghcr.io/pcl-community/plaintranslation-postgres`
 - `ghcr.io/pcl-community/plaintranslation-web`
 - `ghcr.io/pcl-community/plaintranslation-sync-worker`
 - `ghcr.io/pcl-community/plaintranslation-parser-worker`
-- `ghcr.io/pcl-community/plaintranslation-caddy`
-- `ghcr.io/pcl-community/plaintranslation-squid`
+
+PostgreSQL、Caddy 和出口代理直接使用上游镜像（`postgres:19-trixie`、`caddy:latest`、`ubuntu/squid:latest`）。
 
 需要一台装有 Podman（或 Docker）及 Compose 的机器、一个域名，以及 GitHub OAuth App。OAuth App 的回调地址填 `https://你的域名/auth/github/callback`。
 
@@ -31,4 +30,4 @@ podman compose up -d
 
 ## 许可证
 
-见 [LICENSE](LICENSE)。
+本项目采用 GNU Affero General Public License v3.0（AGPL-3.0-only），完整条款见 [LICENSE](LICENSE)。

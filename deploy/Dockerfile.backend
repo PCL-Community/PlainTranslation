@@ -1,6 +1,6 @@
 FROM docker.io/library/debian:trixie-slim AS base
 
-RUN mkdir -p /opt/pt/bin /opt/pt/tmp /opt/pt/fixture \
+RUN mkdir -p /opt/pt/bin /opt/pt/tmp /opt/pt/fixture /opt/pt/site \
  && chown 65534:65534 /opt/pt/tmp /opt/pt/fixture \
  && chmod 1777 /opt/pt/tmp
 
@@ -16,6 +16,8 @@ RUN apt-get update \
 
 COPY deploy/.build/bin/pt-web /opt/pt/bin/pt-web
 COPY deploy/.build/bin/pt-migrate /opt/pt/bin/pt-migrate
+COPY deploy/.build/frontend/ /opt/pt/frontend/
+COPY deploy/.build/Caddyfile /opt/pt/Caddyfile
 RUN chmod 0755 /opt/pt/bin/pt-web /opt/pt/bin/pt-migrate
 
 USER 65534:65534

@@ -71,4 +71,4 @@ print(f"Prepared CSP hashes for {len(tokens)} inline script(s)")
 PY
 
 echo "Prepared runtime artifacts in deploy/.build"
-echo "Next: cd deploy && podman compose up -d --build (or docker compose)"
+echo "Next: cd deploy && podman compose up -d (or docker compose up -d)"

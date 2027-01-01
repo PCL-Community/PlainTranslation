@@ -2,7 +2,7 @@ name: plaintranslation
 
 services:
   postgres:
-    image: ghcr.io/pcl-community/plaintranslation-postgres:${PT_IMAGE_TAG:-latest}
+    image: docker.io/library/postgres:19-trixie
     restart: unless-stopped
     environment:
       POSTGRES_DB: plaintranslation
@@ -15,6 +15,7 @@ services:
       PT_DB_PASSWORD_PARSER: ${PT_DB_PASSWORD_PARSER}
     volumes:
       - pgdata:/opt/pt/postgres
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     networks: [dbnet]
     read_only: true
     tmpfs:
@@ -24,6 +25,7 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     security_opt:
       - no-new-privileges:true
+      - label=disable
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pt_owner -d plaintranslation"]
       interval: 5s
@@ -46,6 +48,22 @@ services:
     read_only: true
     tmpfs:
       - /opt/pt/tmp:mode=1777,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  frontend-init:
+    image: ghcr.io/pcl-community/plaintranslation-web:${PT_IMAGE_TAG:-latest}
+    user: "0:0"
+    command:
+      - /bin/sh
+      - -c
+      - mkdir -p /opt/pt/site/frontend && cp -R /opt/pt/frontend/. /opt/pt/site/frontend/ && cp /opt/pt/Caddyfile /opt/pt/site/Caddyfile
+    restart: "no"
+    volumes:
+      - site:/opt/pt/site
+    network_mode: none
+    read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -131,8 +149,9 @@ services:
       - no-new-privileges:true
 
   caddy:
-    image: ghcr.io/pcl-community/plaintranslation-caddy:${PT_IMAGE_TAG:-latest}
+    image: docker.io/library/caddy:latest
     restart: unless-stopped
+    command: ["caddy", "run", "--config", "/opt/pt/site/Caddyfile", "--adapter", "caddyfile"]
     environment:
       PT_SITE_ADDRESS: ${PT_SITE_ADDRESS}
       XDG_DATA_HOME: /opt/pt/caddy/data
@@ -145,8 +164,11 @@ services:
     volumes:
       - caddy_data:/opt/pt/caddy/data
       - caddy_config:/opt/pt/caddy/config
+      - site:/opt/pt/site:ro
     networks: [edge, webnet]
     depends_on:
+      frontend-init:
+        condition: service_completed_successfully
       web:
         condition: service_healthy
     read_only: true
@@ -158,11 +180,16 @@ services:
       - no-new-privileges:true
 
   squid:
-    image: ghcr.io/pcl-community/plaintranslation-squid:${PT_IMAGE_TAG:-latest}
+    image: docker.io/ubuntu/squid:latest
     restart: unless-stopped
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid"]
+    command: ["-N", "-f", "/etc/squid/squid.conf"]
     environment:
       HOME: /opt/pt/tmp
       TMPDIR: /opt/pt/tmp
+    volumes:
+      - ./squid/squid.conf:/etc/squid/squid.conf:ro
     networks: [gitnet, egressnet]
     read_only: true
     tmpfs:
@@ -170,6 +197,7 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+      - label=disable
 
 networks:
   edge: {}
@@ -183,5 +211,6 @@ networks:
 
 volumes:
   pgdata: {}
+  site: {}
   caddy_data: {}
   caddy_config: {}

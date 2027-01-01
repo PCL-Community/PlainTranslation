@@ -10,7 +10,7 @@
   - `web` 持有 web 密钥与 OAuth 子密钥，数据库角色不能 `SELECT` Git 凭据密文。
   - `sync-worker` 唯一持有 Git 凭据解密能力，不解析 XML；只能经 Squid 出网。
   - `parser-worker` 无外网、无凭据，数据库角色仅访问 `parser_jobs`；解析结果经数据库队列回传。
-  - `postgres` 不发布端口；`caddy` 是唯一公网入口，直接托管构建进镜像的静态 SPA 并代理 `/api/*`、`/auth/*`；生产环境不运行 Node 运行时或 SSR 服务。
+  - `postgres` 不发布端口；`caddy` 使用官方镜像并只读挂载 `site` 卷，托管由 `frontend-init` 从项目 `web` 镜像复制出的静态 SPA，同时代理 `/api/*`、`/auth/*`；生产环境不运行 Node 运行时或 SSR 服务。
 
 ## 2. 登录与会话
 

@@ -1,15 +1,15 @@
 # End-to-end test overlay. Use only with .env.e2e (see e2e.env.example).
 # All test traffic and the mock GitHub server stay inside the container networks.
 services:
-  postgres:
-    image: localhost/plaintranslation_postgres:latest
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.postgres
-      target: postgres
-
   migrate:
     image: localhost/plaintranslation_migrate:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+      target: web
+
+  frontend-init:
+    image: localhost/plaintranslation_frontend-init:latest
     build:
       context: ..
       dockerfile: deploy/Dockerfile.backend
@@ -53,20 +53,8 @@ services:
       target: parser
 
   caddy:
-    image: localhost/plaintranslation_caddy:latest
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.caddy
-      target: caddy
     environment:
       PT_SITE_ADDRESS: http://caddy:8088
-
-  squid:
-    image: localhost/plaintranslation_squid:latest
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.squid
-      target: squid
 
   mock-github:
     image: localhost/plaintranslation_mock-github:latest
@@ -130,3 +118,4 @@ services:
 
 volumes:
   e2e-git: {}
+  site: {}

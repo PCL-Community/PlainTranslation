@@ -2,22 +2,23 @@
 
 ## 1. 服务与网络
 
-生产 Compose 从 GitHub Packages 拉取镜像：`ghcr.io/pcl-community/plaintranslation-*`（标签由 `deploy/.env` 中 `PT_IMAGE_TAG` 控制，默认 `latest`）。
+生产 Compose 中，项目自身镜像从 GitHub Packages 拉取：`ghcr.io/pcl-community/plaintranslation-{web,sync-worker,parser-worker}`（标签由 `deploy/.env` 中 `PT_IMAGE_TAG` 控制，默认 `latest`）；PostgreSQL、Caddy、Squid 直接使用上游镜像 `docker.io/library/postgres:19-trixie`、`docker.io/library/caddy:latest`、`docker.io/ubuntu/squid:latest`。
 
 | 服务 | 网络 | 说明 |
 |---|---|---|
-| `caddy` | `edge`、`webnet` | 唯一公网入口；80/443（或 `.env` 中映射端口）托管镜像内静态 SPA（`/` 与所有客户端路由回退 `/200.html`），`/api/*`、`/auth/*` 反向代理到 `web:8080` |
+| `frontend-init` | 无网络 | 一次性初始化：复用 `web` 镜像，把静态 SPA 和构建期 Caddyfile 复制到 `site` 共享卷后退出 |
+| `caddy` | `edge`、`webnet` | 官方 Caddy 镜像；唯一公网入口，80/443（或 `.env` 中映射端口）只读挂载 `site` 卷托管静态 SPA（`/` 与所有客户端路由回退 `/200.html`），`/api/*`、`/auth/*` 反向代理到 `web:8080` |
 | `web` | `webnet`、`dbnet`、`gitnet`（后两者 internal） | axum API；GitHub API 经 Squid；数据库角色 `pt_web` |
 | `sync-worker` | `dbnet`、`gitnet`（internal） | Git 拉取/直接推送、定时调度、自动定稿；角色 `pt_sync` |
 | `parser-worker` | `dbnet`（internal） | 仅解析队列；角色 `pt_parser`；无出口、无凭据 |
-| `postgres` | `dbnet`（internal） | PostgreSQL 19；不发布端口；数据卷 `/opt/pt/postgres` |
+| `postgres` | `dbnet`（internal） | 官方 PostgreSQL 19 镜像；不发布端口；数据卷 `/opt/pt/postgres`；只读挂载 `deploy/postgres/init` 做首次角色初始化 |
 | `migrate` | `dbnet`（internal） | 一次性迁移；角色 `pt_owner`；复用 `web` 镜像 |
-| `squid` | `gitnet`（internal）、`egressnet` | 出口 CONNECT 代理；仅公网 443/22，阻断私网/回环/元数据 |
+| `squid` | `gitnet`（internal）、`egressnet` | 上游 Ubuntu Squid 镜像 + 只读挂载的 `deploy/squid/squid.conf`；出口 CONNECT 代理，仅公网 443/22，阻断私网/回环/元数据 |
 
-- 所有容器数据/运行临时目录都在容器内 `/opt/pt/` 下：PostgreSQL 数据卷挂 `/opt/pt/postgres`；Caddy 的 data/config 卷挂 `/opt/pt/caddy/data` 与 `/opt/pt/caddy/config`；各服务临时目录为 `/opt/pt/tmp` tmpfs（HOME/TMPDIR 也指向这里）。没有宿主机 bind mount，也没有 Compose secret 文件挂载。
-- 后端镜像以 UID 65534 运行，根文件系统只读、`cap_drop: ALL`，无需额外能力。PostgreSQL 官方 entrypoint 需要 `CHOWN/DAC_OVERRIDE/FOWNER/SETGID/SETUID` 初始化数据卷。Caddy 仅保留 `NET_BIND_SERVICE`；Squid 以 `proxy` 用户运行。
-- 生产服务中**没有任何 Node 进程**：前端在构建阶段由 `pnpm generate` 输出静态 SPA，连同构建期生成的内联脚本 CSP 哈希 Caddyfile 一起打进 Caddy 镜像；`tag` 推送 `vX.X.X` 时由 `.github/workflows/publish-images.yml` 构建并发布到 GHCR。后端二进制在 CI/构建机用全局 cargo 编译（本地开发时有 kache 缓存），生产运行时镜像不含编译器。
-- 生产部署不需要 Rust、Node 或外部基础镜像；Caddy、backend、squid、postgres 均已发布为 GHCR 镜像。
+- 所有容器数据/运行临时目录都在容器内 `/opt/pt/` 下：PostgreSQL 数据卷挂 `/opt/pt/postgres`；Caddy 的 data/config 卷挂 `/opt/pt/caddy/data` 与 `/opt/pt/caddy/config`；前端静态文件位于 `site` 共享卷 `/opt/pt/site`；各服务临时目录为 `/opt/pt/tmp` tmpfs（HOME/TMPDIR 也指向这里）。除只读挂载的 `deploy/postgres/init` 与 `deploy/squid/squid.conf` 外，没有宿主机数据/密钥 bind mount，也没有 Compose secret 文件挂载；两个配置挂载在 SELinux 主机上使用 `security_opt: label=disable`。
+- 后端镜像以 UID 65534 运行，根文件系统只读、`cap_drop: ALL`，无需额外能力。PostgreSQL 官方 entrypoint 需要 `CHOWN/DAC_OVERRIDE/FOWNER/SETGID/SETUID` 初始化数据卷。Caddy 仅保留 `NET_BIND_SERVICE`；Squid 以上游镜像内 `proxy` 用户（13:13）运行，不需要额外能力。
+- 生产服务中**没有任何 Node 进程**：前端在构建阶段由 `pnpm generate` 输出静态 SPA，连同构建期生成的内联脚本 CSP 哈希 Caddyfile 一起打进项目 `web` 镜像；`frontend-init` 将这些文件复制到 `site` 卷，官方 Caddy 镜像只读挂载该卷。`tag` 推送 `vX.X.X` 时由 `.github/workflows/publish-images.yml` 构建并发布 3 个项目镜像到 GHCR（`web`、`sync-worker`、`parser-worker`）。后端二进制在 CI/构建机用全局 cargo 编译（本地开发时有 kache 缓存），生产运行时镜像不含编译器。
+- 生产部署不需要 Rust、Node 或自建基础镜像；PostgreSQL/Caddy/Squid 使用上游镜像，只有项目应用镜像发布到 GHCR。
 
 ## 2. `.env` 与密钥
 
@@ -43,7 +44,7 @@
 ## 3. 数据库与迁移
 
 - 迁移内嵌在 `pt-migrate` 二进制中，由 `migrate` 一次性服务在启动时执行。`backend/crates/pt-store/build.rs` 跟踪 `backend/migrations` 目录，新增 `000N_*.sql` 后会触发重新编译。
-- 角色由 PostgreSQL 镜像内首次初始化脚本 `deploy/postgres/init/01-roles.sh` 创建，密码来自 `.env` 注入的环境变量；迁移中的 `GRANT` 只在角色存在时执行。首次启动顺序为 `postgres` → `migrate` → 应用。已存在数据卷时初始化脚本不会重跑；新增角色/权限变更写入新迁移。
+- 角色由官方 PostgreSQL 镜像首次初始化时只读挂载执行的 `deploy/postgres/init/01-roles.sh` 创建，密码来自 `.env` 注入的环境变量；迁移中的 `GRANT` 只在角色存在时执行。首次启动顺序为 `postgres` → `migrate` → 应用。已存在数据卷时初始化脚本不会重跑；新增角色/权限变更写入新迁移。
 - 备份建议（宿主机运维执行，应用不自动做）：
   ```bash
   podman exec plaintranslation_postgres_1 pg_dump -U pt_owner -Fc plaintranslation > backup-$(date +%F).dump
@@ -72,7 +73,7 @@
 3. 在 `deploy/` 目录执行 `podman compose pull && podman compose up -d`（Docker 用 `docker compose`）。`migrate` 会先执行数据库迁移，再启动新版本应用。
 4. 回滚时把 `PT_IMAGE_TAG` 改回旧标签并 `pull && up -d`；注意迁移可能已前进，优先代码回滚保留新 schema，或恢复备份（会丢失备份之后的写操作）。
 5. 变更后检查：`/api/v1/meta`、管理员登录、一次手动同步、一次公告/术语写入、worker 日志无错误。
-6. 维护者发布：推送 `vX.X.X` 格式 tag 会触发 GitHub Actions 编译并推送 6 个 GHCR 镜像（`web`、`sync-worker`、`parser-worker`、`caddy`、`squid`、`postgres`），同时更新 `latest`。首次发布后请在 GitHub Packages 设置中把镜像包设为 public，匿名部署端才能直接 `podman compose pull`。本地自建测试镜像使用 `./deploy/build.sh` 后在 `compose.e2e.yaml` 覆盖层中构建。
+6. 维护者发布：推送 `vX.X.X` 格式 tag 会触发 GitHub Actions 编译并推送 3 个项目 GHCR 镜像（`web`、`sync-worker`、`parser-worker`），同时更新 `latest`；PostgreSQL/Caddy/Squid 不重新打包，部署时直接拉取上游镜像。首次发布后请在 GitHub Packages 设置中把镜像包设为 public，匿名部署端才能直接 `podman compose pull`。本地自建测试镜像使用 `./deploy/build.sh` 后在 `compose.e2e.yaml` 覆盖层中构建。
 
 ## 6. 监控与日志
 
@@ -102,20 +103,20 @@ cp e2e.env.example .env.e2e
 podman-compose --env-file .env.e2e \
   -f compose.yaml -f compose.e2e.yaml --profile e2e build
 podman-compose --env-file .env.e2e \
-  -f compose.yaml -f compose.e2e.yaml --profile e2e up -d
-podman wait plaintranslation_e2e-runner_1
-podman logs plaintranslation_e2e-runner_1
+  -f compose.yaml -f compose.e2e.yaml up -d
+podman-compose --env-file .env.e2e \
+  -f compose.yaml -f compose.e2e.yaml --profile e2e run --rm --no-deps e2e-runner
 # 成功时日志包含 E2E OK
 
 podman-compose --env-file .env.e2e \
   -f compose.yaml -f compose.e2e.yaml --profile e2e down -v --remove-orphans
 ```
 
-`compose.e2e.yaml` 仅用于测试：把生产 GHCR 镜像替换成本地构建镜像，GitHub 端点指向容器内 `mock-github`，sync-worker 使用 `/opt/pt/fixture/remote.git` 本地 bare 夹具并开启测试用本地协议开关；夹具和临时文件也都在 `/opt/pt/` 的测试卷/tmpfs 中。生产部署不要带 `-f compose.e2e.yaml` 或 `--profile e2e`。
+`compose.e2e.yaml` 仅用于测试：把生产 GHCR 镜像替换成本地构建镜像，GitHub 端点指向容器内 `mock-github`，sync-worker 使用 `/opt/pt/fixture/remote.git` 本地 bare 夹具并开启测试用本地协议开关；夹具和临时文件也都在 `/opt/pt/` 的测试卷/tmpfs 中；PostgreSQL/Caddy/Squid 继续直接复用上游镜像。生产部署不要带 `-f compose.e2e.yaml` 或 `--profile e2e`。
 
 ## 9. 当前已知运维限制
 
-- Caddy 使用 `latest` 标签，维护者发布时应同时固定镜像 digest；部署端建议固定 `PT_IMAGE_TAG` 为 `vX.X.X`。
+- Caddy 与 Squid 使用上游镜像的 `latest` 标签，PostgreSQL 固定 19 主版本；部署端建议固定 `PT_IMAGE_TAG` 为 `vX.X.X`，对上游镜像有更高可重复性要求时可通过 digest 固定。
 - GHCR 镜像包首次发布后默认可能不是 public；维护者需在 GitHub Packages 中设置公开，或由部署者先 `podman login ghcr.io`。
 - `.env` 方式注入密钥使环境变量对部署主机管理员/容器运行时可见，必须限制宿主机与 Podman/Docker socket 访问并保护 `.env` 文件权限。
 - 尚未接入外部反向代理前置；若使用外部代理，请确保 `/api/*`、`/auth/*` 与其余路径路由正确、传递 Cookie/Set-Cookie、设置 Host 与真实客户端 IP，并且不要缓存认证页面。
