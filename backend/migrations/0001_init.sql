@@ -183,7 +183,9 @@ CREATE TABLE component_credentials (
     updated_by uuid REFERENCES users(id) ON DELETE SET NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    last_used_at timestamptz
+    last_used_at timestamptz,
+    bound_origin text NOT NULL
+        CHECK (char_length(bound_origin) BETWEEN 8 AND 2048)
 );
 
 CREATE TABLE component_credential_secrets (
@@ -233,6 +235,7 @@ CREATE TABLE units (
     source_hash bytea NOT NULL,
     source_type text NOT NULL DEFAULT 'string',
     status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'orphan')),
+    preserve_space boolean NOT NULL DEFAULT false,
     orphaned_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -532,47 +535,80 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
 
 DO $$
-DECLARE
-    web_tables text[] := ARRAY[
-        'users', 'github_org_memberships', 'github_team_memberships', 'github_oauth_credentials',
-        'oauth_login_attempts', 'sessions', 'projects', 'project_locales',
-        'manual_role_grants', 'permission_rules', 'components', 'component_credentials',
-        'git_host_keys', 'resource_groups', 'resource_group_files', 'units',
-        'unit_reference_texts', 'repo_baselines', 'rounds', 'suggestions', 'votes',
-        'vote_events', 'finalizations', 'sync_conflicts', 'sync_runs', 'jobs',
-        'glossary_terms', 'glossary_translations', 'announcements', 'idempotency_keys',
-        'rate_limits'
-    ];
-    sync_tables text[] := ARRAY[
-        'users', 'github_org_memberships', 'github_team_memberships', 'projects', 'project_locales',
-        'manual_role_grants', 'permission_rules', 'components', 'component_credentials',
-        'git_host_keys', 'resource_groups', 'resource_group_files', 'units',
-        'unit_reference_texts', 'repo_baselines', 'rounds', 'suggestions', 'votes',
-        'vote_events', 'finalizations', 'sync_conflicts', 'sync_runs', 'jobs',
-        'glossary_terms', 'glossary_translations', 'announcements', 'parser_jobs'
-    ];
-    t text;
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pt_web') THEN
         EXECUTE 'GRANT USAGE ON SCHEMA public TO pt_web';
-        FOREACH t IN ARRAY web_tables LOOP
-            EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.%I TO pt_web', t);
-        END LOOP;
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE public.github_oauth_credentials TO pt_web';
-        EXECUTE 'GRANT INSERT, UPDATE ON TABLE public.component_credential_secrets TO pt_web';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE
+                 public.users,
+                 public.projects,
+                 public.manual_role_grants,
+                 public.permission_rules,
+                 public.components,
+                 public.git_host_keys,
+                 public.resource_groups,
+                 public.rounds,
+                 public.suggestions,
+                 public.vote_events,
+                 public.finalizations,
+                 public.sync_conflicts,
+                 public.announcements TO pt_web';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+                 public.github_org_memberships,
+                 public.github_team_memberships,
+                 public.github_oauth_credentials,
+                 public.oauth_login_attempts,
+                 public.sessions,
+                 public.project_locales,
+                 public.component_credentials,
+                 public.resource_group_files,
+                 public.votes,
+                 public.glossary_terms,
+                 public.glossary_translations,
+                 public.idempotency_keys,
+                 public.rate_limits TO pt_web';
+        EXECUTE 'GRANT SELECT, INSERT ON TABLE
+                 public.sync_runs,
+                 public.jobs TO pt_web';
+        EXECUTE 'GRANT SELECT ON TABLE
+                 public.units,
+                 public.unit_reference_texts,
+                 public.repo_baselines TO pt_web';
+        EXECUTE 'GRANT UPDATE (updated_at) ON TABLE public.units TO pt_web';
+        EXECUTE 'GRANT INSERT, UPDATE, DELETE ON TABLE public.component_credential_secrets TO pt_web';
+        EXECUTE 'GRANT SELECT (component_id) ON TABLE public.component_credential_secrets TO pt_web';
         EXECUTE 'GRANT SELECT, INSERT ON TABLE public.audit_events TO pt_web';
         EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pt_web';
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pt_sync') THEN
         EXECUTE 'GRANT USAGE ON SCHEMA public TO pt_sync';
-        FOREACH t IN ARRAY sync_tables LOOP
-            EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.%I TO pt_sync', t);
-        END LOOP;
-        EXECUTE 'GRANT DELETE ON TABLE public.parser_jobs TO pt_sync';
-        EXECUTE 'GRANT SELECT ON TABLE public.component_credential_secrets TO pt_sync';
-        EXECUTE 'GRANT SELECT, INSERT ON TABLE public.audit_events TO pt_sync';
-        EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pt_sync';
+        EXECUTE 'GRANT SELECT ON TABLE
+                 public.projects,
+                 public.project_locales,
+                 public.git_host_keys,
+                 public.resource_groups,
+                 public.resource_group_files,
+                 public.votes,
+                 public.component_credential_secrets TO pt_sync';
+        EXECUTE 'GRANT SELECT, UPDATE ON TABLE
+                 public.components,
+                 public.component_credentials,
+                 public.rounds,
+                 public.suggestions TO pt_sync';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE ON TABLE
+                 public.units,
+                 public.unit_reference_texts,
+                 public.repo_baselines,
+                 public.finalizations,
+                 public.sync_conflicts,
+                 public.sync_runs,
+                 public.jobs TO pt_sync';
+        EXECUTE 'GRANT DELETE ON TABLE
+                 public.unit_reference_texts,
+                 public.repo_baselines TO pt_sync';
+        EXECUTE 'GRANT SELECT, INSERT, DELETE ON TABLE public.parser_jobs TO pt_sync';
+        EXECUTE 'GRANT INSERT ON TABLE public.audit_events TO pt_sync';
+        EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE public.audit_events_id_seq TO pt_sync';
     END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pt_parser') THEN
