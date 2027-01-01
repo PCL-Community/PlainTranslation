@@ -252,5 +252,7 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, String> {
         pool,
         cfg: std::sync::Arc::new(config),
         github,
+        fact_refresh_locks: std::sync::Arc::new(crate::state::FactRefreshLocks::default()),
+        auth_failures: std::sync::Arc::new(crate::state::AuthFailureLimiter::default()),
     })
 }

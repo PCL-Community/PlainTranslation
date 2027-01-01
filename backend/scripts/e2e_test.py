@@ -809,7 +809,30 @@ def main():
         404,
     )
 
-    step("HTTPS credential is cleared when the remote origin changes")
+    step("HTTPS credential is cleared when the remote repository changes")
+    stored_credential = admin.api(
+        "PUT",
+        f"/api/v1/components/{component_id}/credential",
+        {"type": "httpsToken", "username": "x-access-token", "token": "e2e-credential-token"},
+    )
+    require(
+        stored_credential["credential"]["type"] == "httpsToken",
+        "HTTPS credential was not stored",
+    )
+    changed = admin.api(
+        "PATCH",
+        f"/api/v1/components/{component_id}",
+        {"remoteUrl": "https://github.com/example/plaintranslation-e2e-path-change.git"},
+    )
+    require(
+        changed["credential"] is None,
+        "credential must be cleared when the repository path changes",
+    )
+    admin.api(
+        "PATCH",
+        f"/api/v1/components/{component_id}",
+        {"remoteUrl": original_remote_url},
+    )
     stored_credential = admin.api(
         "PUT",
         f"/api/v1/components/{component_id}/credential",
@@ -826,7 +849,7 @@ def main():
     )
     require(
         changed["credential"] is None,
-        "credential must be cleared when the remote origin changes",
+        "credential must be cleared when the remote host changes",
     )
     admin.api(
         "PATCH",

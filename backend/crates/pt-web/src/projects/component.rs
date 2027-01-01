@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::model::{
-    component_access, component_from_row, component_json, credential_metadata, load_component_row,
+    component_access, component_from_row, component_json, component_remote_spec,
+    credential_metadata, load_component_row,
 };
 use crate::access::Freshness;
 use crate::auth::{AuthSession, CURRENT_KEY_ID, ensure_write_facts_fresh};
@@ -277,7 +278,7 @@ pub async fn update_component(
         None => locked_branch,
     };
     let sync_enabled = req.sync_enabled.unwrap_or(locked_sync_enabled);
-    let origin_changed = current_remote.origin() != new_remote.origin();
+    let remote_changed = current_remote.canonical_url() != new_remote.canonical_url();
     pt_store::sqlx::query(
         r#"
         UPDATE components
@@ -297,7 +298,7 @@ pub async fn update_component(
     .bind(sync_enabled)
     .execute(&mut *tx)
     .await?;
-    if origin_changed {
+    if remote_changed {
         pt_store::sqlx::query("DELETE FROM component_credentials WHERE component_id = $1")
             .bind(component_id)
             .execute(&mut *tx)
@@ -321,8 +322,8 @@ pub async fn update_component(
             outcome: "ok",
             metadata: json!({
                 "syncEnabled": sync_enabled,
-                "remoteOriginChanged": origin_changed,
-                "credentialCleared": origin_changed
+                "remoteChanged": remote_changed,
+                "credentialCleared": remote_changed
             }),
             request_id: Some(&ctx.request_id),
             client_ip: Some(ctx.client_ip),
@@ -475,7 +476,7 @@ pub async fn put_component_credential(
 
     let locked = pt_store::sqlx::query(
         r#"
-        SELECT git_scheme, git_host, git_port, ssh_user
+        SELECT git_scheme, git_host, git_port, git_path, ssh_user
         FROM components
         WHERE id = $1 AND archived_at IS NULL
         FOR UPDATE
@@ -486,20 +487,20 @@ pub async fn put_component_credential(
     .await?
     .ok_or_else(ApiError::not_found)?;
     let locked_scheme: String = Row::try_get(&locked, "git_scheme")?;
-    if locked_scheme != component.git_scheme {
+    let locked_remote = pt_domain::git::GitRemoteSpec {
+        scheme: locked_scheme,
+        host: Row::try_get(&locked, "git_host")?,
+        port: Row::try_get(&locked, "git_port")?,
+        path: Row::try_get(&locked, "git_path")?,
+        ssh_user: Row::try_get(&locked, "ssh_user")?,
+    };
+    if locked_remote.canonical_url() != component_remote_spec(&component).canonical_url() {
         return Err(ApiError::conflict(
             "component_changed",
             "the component remote changed; reload it before saving credentials",
         ));
     }
-    let locked_remote = pt_domain::git::GitRemoteSpec {
-        scheme: locked_scheme,
-        host: Row::try_get(&locked, "git_host")?,
-        port: Row::try_get(&locked, "git_port")?,
-        path: String::new(),
-        ssh_user: Row::try_get(&locked, "ssh_user")?,
-    };
-    let bound_origin = locked_remote.origin();
+    let bound_origin = locked_remote.canonical_url();
 
     let updated = pt_store::sqlx::query(
         r#"

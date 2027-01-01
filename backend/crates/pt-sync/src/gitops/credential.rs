@@ -37,17 +37,17 @@ pub async fn load_credential(
     let bound_origin: String = row
         .try_get("bound_origin")
         .map_err(|e| format!("credential read failed: {e}"))?;
-    let current_origin = GitRemoteSpec {
+    let current_remote = GitRemoteSpec {
         scheme: component.git_scheme.clone(),
         host: component.git_host.clone(),
         port: component.git_port,
-        path: String::new(),
+        path: component.git_path.clone(),
         ssh_user: component.ssh_user.clone(),
     }
-    .origin();
-    if bound_origin != current_origin {
+    .canonical_url();
+    if bound_origin != current_remote {
         return Err(
-            "stored credential is bound to a different remote origin; re-enter the credential"
+            "stored credential is bound to a different remote repository; re-enter the credential"
                 .into(),
         );
     }

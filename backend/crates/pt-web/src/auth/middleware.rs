@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::config::AppConfig;
 use crate::error::ApiError;
-use crate::helpers::{cookie_value, csrf_token, now, token_hmac};
+use crate::helpers::{RequestContext, cookie_value, csrf_token, now, token_hmac};
 use crate::state::AppState;
 
 use super::facts::ensure_facts_fresh;
@@ -32,6 +32,15 @@ pub async fn auth_middleware(
     if token.is_empty() || token.len() > 256 {
         return Err(ApiError::unauthenticated());
     }
+    let client_ip = req
+        .extensions()
+        .get::<RequestContext>()
+        .map(|ctx| ctx.client_ip);
+    if let Some(ip) = client_ip {
+        if state.auth_failures.is_limited(ip) {
+            return Err(ApiError::too_many_requests());
+        }
+    }
     let token_hmac = token_hmac(&state.cfg.session_key, &token);
     let row = pt_store::sqlx::query(
         r#"
@@ -48,6 +57,9 @@ pub async fn auth_middleware(
     .fetch_optional(&state.pool)
     .await?;
     let Some(row) = row else {
+        if let Some(ip) = client_ip {
+            state.auth_failures.record_failure(ip);
+        }
         return Err(ApiError::unauthenticated());
     };
     let session_id: Uuid = Row::try_get(&row, "id")?;

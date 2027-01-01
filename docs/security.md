@@ -19,13 +19,13 @@
 - 会话令牌 256 位随机，数据库只保存带独立服务端密钥的 HMAC；空闲/绝对过期，登出撤销并清除 Cookie。GitHub 刷新令牌 AEAD 加密，最后会话登出时删除。
 - GitHub access token 只在登录/刷新时短暂使用，不写数据库。请求 scope 最小化为 `read:user user:email read:org offline_access`；不请求仓库权限，仓库写权限使用部件级独立凭据。
 - GitHub OAuth/API 基地址默认必须 HTTPS；只有测试容器显式设置 `PT_GITHUB_ALLOW_INSECURE_HTTP=true` 时才允许 HTTP mock 端点。
-- 规则权限每次请求实时计算，不物化“规则授权”表：规则修改立即生效；GitHub 属性过期（读 24h、评审/管理写 15m，可配）时规则权限 fail-closed，人工授权不受影响。
+- 规则权限每次请求实时计算，不物化“规则授权”表：规则修改立即生效；GitHub 属性过期（读 24h，所有写操作含建议/投票/评审/管理 15m，可配）时规则权限 fail-closed，人工授权不受影响。
 
 ## 3. CSRF、重放与 Web 防护
 
 - 写请求必须同时满足：精确 `Origin` 等于公开站点源、`Content-Type: application/json`、`X-CSRF-Token`（由会话 ID 经服务端 CSRF 子密钥 HMAC 得到，不落库，常数时间比较）。未启用 CORS；不使用表单 mutation；OAuth 回调是唯一的 GET 类型会话变更且一次性 state 绑定。
 - 防重放：OAuth state/授权码一次性；关键写 API（建项目/部件/资源组/建议/同步/凭据等）要求 `Idempotency-Key`，服务端以 `(user, route, key)` 唯一保存请求哈希与结果，同 key 不同请求返回冲突；投票为 upsert，定稿为带行锁与唯一约束的 CAS。重复提交不会重复生效。
-- 限流：OAuth start/callback 按 HMAC 哈希后的客户端 IP（仅信任来自私有网络的 Caddy `X-Real-IP`）做窗口计数；建议创建、投票变更和评审动作按 HMAC 哈希后的用户 ID 做窗口计数，超限返回 429；不保存原始 IP。
+- 限流：OAuth start/callback 按 HMAC 哈希后的客户端 IP（仅信任来自私有网络的 Caddy `X-Real-IP`）做窗口计数；建议创建、投票变更和评审动作按 HMAC 哈希后的用户 ID 做窗口计数，超限返回 429；不保存原始 IP。无效会话 Cookie 导致的登录失败查询按客户端 IP 做有界内存窗口限流（60 秒 120 次），避免伪造 Cookie 把每次请求都放大成数据库查询。
 - 过期数据清理：`web` 进程每小时清理已过期/已撤销的会话、过期的 OAuth 登录尝试、旧限流窗口和过期幂等键，避免外部可触发表无限增长；幂等键到期后允许以同一 key 重新使用。
 - 响应安全：严格 CSP `script-src 'self'` + 构建期计算的内联脚本 SHA-256 哈希（Nuxt SPA 的 importmap 与运行时配置脚本；无 `unsafe-inline` 脚本；Nuxt UI color-mode 与远程字体已关闭）；`object-src`/`base-uri`/`frame-ancestors` 为 none；`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`、HSTS（由 Caddy 与后端同时兜底）。静态 SPA 外壳 `200.html` 统一回退并设置 `Cache-Control: no-cache`，认证数据与 CSRF 只通过 API 响应获取，不写入静态 HTML；`/_nuxt/*` 使用 immutable 长缓存。生产镜像不含 Node，前端只在宿主机构建期静态生成，消除了 Node 服务端的攻击面。
 - XSS：译文、公告、术语均为纯文本，经 Vue 文本插值渲染，不使用 `v-html`；公告不支持 Markdown/HTML。
@@ -41,7 +41,7 @@
 - **Argon2 的真实位置**：Argon2id 只适用于低熵、人工输入、只需核对的秘密（如未来加入恢复短码/访问码）。当前平台没有本地口令或短验证码；256 位随机会话/CSRF/state 用 Argon2 只会把每次请求变成 KDF DoS，因此明确不用。若后续引入人工短码，统一使用版本化参数 Argon2id（例如 m=64MiB,t=3,p=1）并对日志脱敏。
 - 秘密不进入日志、URL、argv 或提交信息；`pt-git` 捕获的所有 stderr/stdout 经已知秘密替换、URL userinfo 脱敏与截断后才反馈。部署者用 `openssl rand -hex 24` 生成 PostgreSQL 角色密码、`openssl rand -hex 32` 生成应用密钥并写入 `deploy/.env`（权限 600、不入库）；Compose 通过环境变量注入容器，镜像内不保存密钥文件。环境变量对能访问宿主机或 Podman/Docker socket 的管理员可见，这属于部署主机信任边界；后端容器以 UID 65534 运行且根文件系统只读。
 - Postgres 角色最小权限：`pt_web` 无 DDL、不能读取 Git 凭据密文列；`units` 仅授予列级 `UPDATE (updated_at)` 以满足 `SELECT ... FOR UPDATE` 行锁，不能改写 `source_text`/`source_hash`/`status`；`unit_reference_texts`/`repo_baselines` 对 `pt_web` 只读。`pt_sync` 只能按表访问同步所需的列/表，不能访问 `users`、GitHub 成员关系、角色授权与权限规则、公告与术语表，audit 仅可 INSERT；`pt_parser` 只能访问解析队列表。迁移以独立 owner 一次性执行。
-- Git 凭据绑定远程 origin：保存 HTTPS/SSH 凭据时记录当前 `scheme://[user@]host[:port]`，同步 worker 读取凭据前校验 origin 必须一致；修改组件远程 origin 会在同一事务中删除已存凭据，避免旧凭据被发往新主机。SSH 主机密钥仍需管理员核对固定，并对非法 `known_hosts` 行 fail-closed。
+- Git 凭据绑定完整远程仓库：保存 HTTPS/SSH 凭据时记录规范化后的 `scheme://[user@]host[:port]/path`（不含分支），同步 worker 读取凭据前校验完整远程地址必须一致；修改组件的 scheme、主机、端口、SSH 用户或仓库路径会在同一事务中删除已存凭据，避免旧凭据被发往其他仓库或主机。SSH 主机密钥仍需管理员核对固定（服务端会从公钥重算并校验 SHA256 指纹），并对非法 `known_hosts` 行 fail-closed。
 - 登录 Cookie：`__Host-` 前缀仅在 `Secure + Path=/` 下使用；OAuth 绑定 Cookie 与重建后的会话 Cookie 均满足浏览器前缀约束；Bootstrap 平台管理员仅在从未有过 `platform_admin` 授权记录时授予一次，人工撤销后不会因重新登录复活。
 
 ## 5. Git 同步与 SSRF

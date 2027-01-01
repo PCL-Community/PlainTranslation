@@ -10,7 +10,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::access::Freshness;
-use crate::auth::AuthSession;
+use crate::auth::{AuthSession, ensure_write_facts_fresh};
 use crate::error::ApiError;
 use crate::helpers::{
     AuditEntry, RequestContext, audit, check_idempotency, idempotency_key, now, ok_json,
@@ -40,9 +40,10 @@ pub async fn create_suggestion(
     headers: HeaderMap,
     Json(req): Json<CreateSuggestionRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    ensure_write_facts_fresh(&state, auth.user_id).await?;
     let target_locale = canonical_target_locale(&req.target_locale).await?;
     let (ctx, caps) =
-        load_unit_context(&state.pool, auth.user_id, unit_id, &target_locale, Freshness::Read)
+        load_unit_context(&state.pool, auth.user_id, unit_id, &target_locale, Freshness::Write)
             .await?;
     if !caps.can_suggest_vote {
         return Err(ApiError::forbidden("suggestion access denied"));
@@ -233,6 +234,7 @@ pub async fn withdraw_suggestion(
     Extension(ctx): Extension<RequestContext>,
     Path(suggestion_id): Path<Uuid>,
 ) -> Result<Json<Value>, ApiError> {
+    ensure_write_facts_fresh(&state, auth.user_id).await?;
     let context_row = pt_store::sqlx::query(
         r#"
         SELECT c.project_id
@@ -250,7 +252,7 @@ pub async fn withdraw_suggestion(
     .ok_or_else(ApiError::not_found)?;
     let project_id: Uuid = Row::try_get(&context_row, "project_id")?;
     let (caps, _) =
-        crate::access::require_project_caps(&state.pool, auth.user_id, project_id, Freshness::Read)
+        crate::access::require_project_caps(&state.pool, auth.user_id, project_id, Freshness::Write)
             .await?;
     if !caps.can_suggest_vote {
         return Err(ApiError::forbidden("access denied"));

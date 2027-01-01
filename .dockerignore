@@ -11,5 +11,7 @@ deploy/secrets
 deploy/.e2e
 .env
 .env.*
+deploy/.env
+deploy/.env.*
 **/*.log
 **/.DS_Store

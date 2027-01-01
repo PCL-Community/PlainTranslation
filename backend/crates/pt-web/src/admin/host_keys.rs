@@ -1,7 +1,10 @@
 use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use pt_domain::new_id;
+use sha2::{Digest, Sha256};
 use pt_store::sqlx::Row;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -79,8 +82,44 @@ fn validate_host_key_request(
             "publicKey must be the base64 public key blob from a pinned known_hosts entry",
         ));
     }
-    let fingerprint = req.fingerprint_sha256.trim().to_string();
-    let fp_body = fingerprint.strip_prefix("SHA256:").unwrap_or("");
+    let blob = STANDARD
+        .decode(&public_key)
+        .or_else(|_| STANDARD_NO_PAD.decode(&public_key))
+        .map_err(|_| {
+            ApiError::unprocessable("invalid_public_key", "publicKey must be valid base64")
+        })?;
+    if blob.len() < 4 {
+        return Err(ApiError::unprocessable(
+            "invalid_public_key",
+            "publicKey is not a valid SSH public key blob",
+        ));
+    }
+    let key_name_len = u32::from_be_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
+    if key_name_len == 0 || key_name_len > blob.len() - 4 {
+        return Err(ApiError::unprocessable(
+            "invalid_public_key",
+            "publicKey is not a valid SSH public key blob",
+        ));
+    }
+    let key_name = std::str::from_utf8(&blob[4..4 + key_name_len]).map_err(|_| {
+        ApiError::unprocessable(
+            "invalid_public_key",
+            "publicKey is not a valid SSH public key blob",
+        )
+    })?;
+    if key_name != key_type {
+        return Err(ApiError::unprocessable(
+            "invalid_public_key",
+            "publicKey algorithm does not match keyType",
+        ));
+    }
+    let fingerprint = req.fingerprint_sha256.trim();
+    let Some(fp_body) = fingerprint.strip_prefix("SHA256:") else {
+        return Err(ApiError::unprocessable(
+            "invalid_fingerprint",
+            "fingerprintSha256 must have the SHA256:<base64> form",
+        ));
+    };
     if fp_body.len() < 40
         || fp_body.len() > 48
         || !fp_body
@@ -92,7 +131,15 @@ fn validate_host_key_request(
             "fingerprintSha256 must have the SHA256:<base64> form",
         ));
     }
-    Ok((host, key_type, public_key, fingerprint))
+    let computed = STANDARD_NO_PAD.encode(Sha256::digest(&blob));
+    if fp_body.trim_end_matches('=') != computed {
+        return Err(ApiError::unprocessable(
+            "fingerprint_mismatch",
+            "fingerprintSha256 does not match the provided publicKey",
+        ));
+    }
+    let canonical_fingerprint = format!("SHA256:{computed}");
+    Ok((host, key_type, public_key, canonical_fingerprint))
 }
 
 pub async fn admin_list_host_keys(

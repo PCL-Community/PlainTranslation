@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::access::{Freshness, require_project_caps};
-use crate::auth::AuthSession;
+use crate::auth::{AuthSession, ensure_write_facts_fresh};
 use crate::error::ApiError;
 use crate::helpers::{now, ok_json, rate_limit_user};
 use crate::state::AppState;
@@ -24,6 +24,7 @@ pub async fn put_vote(
     Path(round_id): Path<Uuid>,
     Json(req): Json<PutVoteRequest>,
 ) -> Result<Json<Value>, ApiError> {
+    ensure_write_facts_fresh(&state, auth.user_id).await?;
     let context_row = pt_store::sqlx::query(
         r#"
         SELECT r.unit_id, r.locale, c.project_id
@@ -40,7 +41,7 @@ pub async fn put_vote(
     .ok_or_else(ApiError::not_found)?;
     let project_id: Uuid = Row::try_get(&context_row, "project_id")?;
     let (caps, _) =
-        require_project_caps(&state.pool, auth.user_id, project_id, Freshness::Read).await?;
+        require_project_caps(&state.pool, auth.user_id, project_id, Freshness::Write).await?;
     if !caps.can_suggest_vote {
         return Err(ApiError::forbidden("voting access denied"));
     }

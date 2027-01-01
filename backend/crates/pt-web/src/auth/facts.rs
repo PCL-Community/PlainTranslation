@@ -56,48 +56,41 @@ async fn refresh_github_facts(
     if !state.github.is_configured() {
         return Ok(false);
     }
-    let mut tx = state.pool.begin().await?;
+    // Coalesce concurrent refreshes for the same user in this process. No
+    // database connection or row lock is held across the network calls below.
+    let _refresh_guard = state.fact_refresh_locks.acquire(user_id).await;
+
     let cred_row = pt_store::sqlx::query(
         r#"
-        SELECT token_ciphertext, key_id, refresh_expires_at
-        FROM github_oauth_credentials
-        WHERE user_id = $1
-        FOR UPDATE
+        SELECT c.token_ciphertext, c.key_id, c.refresh_expires_at, u.facts_synced_at
+        FROM github_oauth_credentials c
+        JOIN users u ON u.id = c.user_id
+        WHERE c.user_id = $1
         "#,
     )
     .bind(user_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&state.pool)
     .await?;
     let Some(cred_row) = cred_row else {
-        tx.commit().await?;
         return Ok(false);
     };
-    let facts_row = pt_store::sqlx::query("SELECT facts_synced_at FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let synced_at: Option<OffsetDateTime> = Row::try_get(&facts_row, "facts_synced_at")?;
+    let synced_at: Option<OffsetDateTime> = Row::try_get(&cred_row, "facts_synced_at")?;
     if let Some(ts) = synced_at {
         if now() - ts <= Duration::seconds(min_interval_secs) {
-            tx.commit().await?;
             return Ok(false);
         }
     }
 
     let ciphertext: Vec<u8> = Row::try_get(&cred_row, "token_ciphertext")?;
     let key_id: String = Row::try_get(&cred_row, "key_id")?;
-    let refresh_expires_at: Option<OffsetDateTime> = Row::try_get(&cred_row, "refresh_expires_at")?;
+    let refresh_expires_at: Option<OffsetDateTime> =
+        Row::try_get(&cred_row, "refresh_expires_at")?;
     if key_id != CURRENT_KEY_ID
         || refresh_expires_at
             .map(|ts| ts <= now())
             .unwrap_or(false)
     {
-        pt_store::sqlx::query("DELETE FROM github_oauth_credentials WHERE user_id = $1")
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await?;
-        upsert_facts_error_in_tx(&mut tx, user_id).await?;
-        tx.commit().await?;
+        remove_stale_credential_and_mark_error(state, user_id, &ciphertext, &key_id).await?;
         return Ok(false);
     }
 
@@ -108,12 +101,7 @@ async fn refresh_github_facts(
     ) {
         Ok(secret) => secret,
         Err(_) => {
-            pt_store::sqlx::query("DELETE FROM github_oauth_credentials WHERE user_id = $1")
-                .bind(user_id)
-                .execute(&mut *tx)
-                .await?;
-            upsert_facts_error_in_tx(&mut tx, user_id).await?;
-            tx.commit().await?;
+            remove_stale_credential_and_mark_error(state, user_id, &ciphertext, &key_id).await?;
             return Ok(false);
         }
     };
@@ -125,14 +113,7 @@ async fn refresh_github_facts(
             let fatal = err.to_string().contains("bad_refresh_token")
                 || err.to_string().contains("invalid_grant")
                 || err.to_string().contains("unauthorized");
-            if fatal {
-                pt_store::sqlx::query("DELETE FROM github_oauth_credentials WHERE user_id = $1")
-                    .bind(user_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            upsert_facts_error_in_tx(&mut tx, user_id).await?;
-            tx.commit().await?;
+            mark_refresh_error_if_unchanged(state, user_id, &ciphertext, &key_id, fatal).await?;
             return Ok(false);
         }
     };
@@ -145,15 +126,22 @@ async fn refresh_github_facts(
             new_refresh.expose().as_bytes(),
         )
         .map_err(|_| ApiError::internal("secret encryption failed"))?;
+        let mut tx = state.pool.begin().await?;
+        // Conditional update (or re-insert after a concurrent cleanup): never
+        // overwrite a newer rotated token written by another replica.
         pt_store::sqlx::query(
             r#"
-            UPDATE github_oauth_credentials
-            SET token_ciphertext = $2,
-                key_id = $3,
-                refresh_expires_at = COALESCE($4, refresh_expires_at),
-                scopes = $5,
+            INSERT INTO github_oauth_credentials
+                (user_id, token_ciphertext, key_id, refresh_expires_at, scopes)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (user_id) DO UPDATE
+            SET token_ciphertext = EXCLUDED.token_ciphertext,
+                key_id = EXCLUDED.key_id,
+                refresh_expires_at = COALESCE(EXCLUDED.refresh_expires_at, github_oauth_credentials.refresh_expires_at),
+                scopes = EXCLUDED.scopes,
                 updated_at = now()
-            WHERE user_id = $1
+            WHERE github_oauth_credentials.token_ciphertext = $6
+              AND github_oauth_credentials.key_id = $7
             "#,
         )
         .bind(user_id)
@@ -161,23 +149,87 @@ async fn refresh_github_facts(
         .bind(CURRENT_KEY_ID)
         .bind(refreshed.refresh_expires_at)
         .bind(&refreshed.scopes)
+        .bind(&ciphertext)
+        .bind(&key_id)
         .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
     }
 
     match state.github.fetch_identity_facts(&refreshed.access_token).await {
         Ok(facts) => {
+            let mut tx = state.pool.begin().await?;
             store_identity_facts_in_tx(&mut tx, user_id, &facts).await?;
             tx.commit().await?;
             Ok(true)
         }
         Err(err) => {
             tracing::warn!(user = %user_id, error = %err, "GitHub facts fetch failed after refresh");
+            let mut tx = state.pool.begin().await?;
             upsert_facts_error_in_tx(&mut tx, user_id).await?;
             tx.commit().await?;
             Ok(false)
         }
     }
+}
+
+async fn remove_stale_credential_and_mark_error(
+    state: &AppState,
+    user_id: Uuid,
+    ciphertext: &[u8],
+    key_id: &str,
+) -> Result<(), ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let deleted = pt_store::sqlx::query(
+        "DELETE FROM github_oauth_credentials WHERE user_id = $1 AND token_ciphertext = $2 AND key_id = $3",
+    )
+    .bind(user_id)
+    .bind(ciphertext)
+    .bind(key_id)
+    .execute(&mut *tx)
+    .await?;
+    if deleted.rows_affected() > 0 {
+        upsert_facts_error_in_tx(&mut tx, user_id).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn mark_refresh_error_if_unchanged(
+    state: &AppState,
+    user_id: Uuid,
+    ciphertext: &[u8],
+    key_id: &str,
+    fatal: bool,
+) -> Result<(), ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let current = pt_store::sqlx::query(
+        "SELECT token_ciphertext, key_id FROM github_oauth_credentials WHERE user_id = $1 FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(current) = current else {
+        tx.commit().await?;
+        return Ok(());
+    };
+    let current_ciphertext: Vec<u8> = Row::try_get(&current, "token_ciphertext")?;
+    let current_key_id: String = Row::try_get(&current, "key_id")?;
+    if current_ciphertext == ciphertext && current_key_id == key_id {
+        if fatal {
+            pt_store::sqlx::query(
+                "DELETE FROM github_oauth_credentials WHERE user_id = $1 AND token_ciphertext = $2 AND key_id = $3",
+            )
+            .bind(user_id)
+            .bind(ciphertext)
+            .bind(key_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        upsert_facts_error_in_tx(&mut tx, user_id).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 pub(super) async fn upsert_github_credential(
