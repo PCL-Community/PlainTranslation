@@ -1,0 +1,16 @@
+FROM docker.io/library/debian:trixie-slim AS squid
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends squid ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && getent passwd proxy >/dev/null \
+ && mkdir -p /opt/pt/tmp \
+ && chmod 1777 /opt/pt/tmp
+
+COPY deploy/squid/squid.conf /opt/pt/squid.conf
+
+ENV HOME=/opt/pt/tmp
+ENV TMPDIR=/opt/pt/tmp
+USER proxy
+EXPOSE 3128
+ENTRYPOINT ["/usr/sbin/squid", "-N", "-f", "/opt/pt/squid.conf"]

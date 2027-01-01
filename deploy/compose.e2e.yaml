@@ -1,0 +1,132 @@
+# End-to-end test overlay. Use only with .env.e2e (see e2e.env.example).
+# All test traffic and the mock GitHub server stay inside the container networks.
+services:
+  postgres:
+    image: localhost/plaintranslation_postgres:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.postgres
+      target: postgres
+
+  migrate:
+    image: localhost/plaintranslation_migrate:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+      target: web
+
+  web:
+    image: localhost/plaintranslation_web:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+      target: web
+    environment:
+      PT_PUBLIC_URL: http://caddy:8088
+      PT_COOKIE_SECURE: "false"
+      PT_GITHUB_CLIENT_ID: mock-client-id
+      PT_GITHUB_CLIENT_SECRET: mock-secret
+      PT_GITHUB_OAUTH_BASE: http://mock-github:18080
+      PT_GITHUB_API_BASE: http://mock-github:18080
+      PT_GITHUB_ALLOW_INSECURE_HTTP: "true"
+      PT_BOOTSTRAP_ADMIN_GITHUB_IDS: "1001"
+      PT_EGRESS_PROXY: ""
+
+  sync-worker:
+    image: localhost/plaintranslation_sync-worker:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+      target: sync
+    environment:
+      PT_EGRESS_PROXY: ""
+      PT_GIT_ALLOW_LOCAL_FOR_TESTS: "1"
+      PT_GIT_LOCAL_REMOTE_URL: file:///opt/pt/fixture/remote.git
+    volumes:
+      - e2e-git:/opt/pt/fixture
+
+  parser-worker:
+    image: localhost/plaintranslation_parser-worker:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+      target: parser
+
+  caddy:
+    image: localhost/plaintranslation_caddy:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.caddy
+      target: caddy
+    environment:
+      PT_SITE_ADDRESS: http://caddy:8088
+
+  squid:
+    image: localhost/plaintranslation_squid:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.squid
+      target: squid
+
+  mock-github:
+    image: localhost/plaintranslation_mock-github:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.e2e
+      target: e2e
+    command: ["python3", "/opt/pt/scripts/mock_github.py"]
+    restart: "no"
+    environment:
+      MOCK_GITHUB_HOST: "0.0.0.0"
+      MOCK_GITHUB_PORT: "18080"
+      PYTHONDONTWRITEBYTECODE: "1"
+      TMPDIR: /opt/pt/tmp
+    networks: [gitnet]
+    read_only: true
+    tmpfs:
+      - /opt/pt/tmp:mode=1777,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  e2e-runner:
+    image: localhost/plaintranslation_e2e-runner:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.e2e
+      target: e2e
+    profiles: ["e2e"]
+    command: ["python3", "/opt/pt/scripts/e2e_test.py"]
+    restart: "no"
+    environment:
+      DATABASE_URL: postgres://pt_owner:${PT_DB_PASSWORD_OWNER}@postgres:5432/plaintranslation
+      E2E_BASE_URL: http://caddy:8088
+      E2E_MOCK_URL: http://mock-github:18080
+      E2E_GIT_DIR: /opt/pt/fixture
+      E2E_TMP_DIR: /opt/pt/tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+      TMPDIR: /opt/pt/tmp
+    volumes:
+      - e2e-git:/opt/pt/fixture
+    networks: [webnet, dbnet, gitnet]
+    depends_on:
+      web:
+        condition: service_healthy
+      caddy:
+        condition: service_started
+      parser-worker:
+        condition: service_started
+      sync-worker:
+        condition: service_started
+      mock-github:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /opt/pt/tmp:mode=1777,size=256m
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  e2e-git: {}

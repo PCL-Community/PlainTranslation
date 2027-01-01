@@ -1,0 +1,48 @@
+FROM docker.io/library/debian:trixie-slim AS base
+
+RUN mkdir -p /opt/pt/bin /opt/pt/tmp /opt/pt/fixture \
+ && chown 65534:65534 /opt/pt/tmp /opt/pt/fixture \
+ && chmod 1777 /opt/pt/tmp
+
+ENV HOME=/opt/pt/tmp \
+    TMPDIR=/opt/pt/tmp
+
+
+FROM base AS web
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY deploy/.build/bin/pt-web /opt/pt/bin/pt-web
+COPY deploy/.build/bin/pt-migrate /opt/pt/bin/pt-migrate
+RUN chmod 0755 /opt/pt/bin/pt-web /opt/pt/bin/pt-migrate
+
+USER 65534:65534
+EXPOSE 8080
+CMD ["/opt/pt/bin/pt-web"]
+
+
+FROM base AS sync
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git openssh-client netcat-openbsd \
+ && rm -rf /var/lib/apt/lists/* \
+ && ssh -Q kex | grep -qx 'mlkem768x25519-sha256' \
+ && ssh -Q kex | grep -qx 'sntrup761x25519-sha512'
+
+COPY deploy/.build/bin/pt-sync /opt/pt/bin/pt-sync
+COPY deploy/ssh/known_hosts /opt/pt/known_hosts
+RUN chmod 0755 /opt/pt/bin/pt-sync
+
+USER 65534:65534
+CMD ["/opt/pt/bin/pt-sync"]
+
+
+FROM base AS parser
+
+COPY deploy/.build/bin/pt-parser /opt/pt/bin/pt-parser
+RUN chmod 0755 /opt/pt/bin/pt-parser
+
+USER 65534:65534
+CMD ["/opt/pt/bin/pt-parser"]

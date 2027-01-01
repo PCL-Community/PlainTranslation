@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/pt-domain",
+    "crates/pt-store",
+    "crates/pt-xaml",
+    "crates/pt-git",
+    "crates/pt-web",
+    "crates/pt-sync",
+    "crates/pt-parser",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+axum = { version = "0.8.9", features = ["macros"] }
+base64 = "0.22.1"
+chacha20poly1305 = "0.10.1"
+dotenvy = "0.15.7"
+getrandom = "0.3.4"
+hex = "0.4.3"
+hkdf = "0.12.4"
+hmac = "0.12.1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+quick-xml = "0.42.0"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json", "http2"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10.9"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "migrate", "macros", "json", "time", "uuid"] }
+ssh-key = { version = "0.7.0", features = ["ed25519", "getrandom"] }
+subtle = "2.6.1"
+tempfile = "3.27.0"
+thiserror = "2.0.24"
+time = { version = "0.3.55", features = ["serde", "macros", "formatting", "parsing"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "time", "process", "signal", "sync", "fs", "io-util"] }
+tower = "0.5.3"
+tower-http = { version = "0.6.11", features = ["trace", "limit", "set-header", "timeout"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt", "json"] }
+url = "2.5.9"
+uuid = { version = "1.30.0", features = ["v7", "serde"] }
+webpki-roots = "1.0"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+[workspace.dependencies.pt-domain]
+path = "crates/pt-domain"
+
+[workspace.dependencies.pt-store]
+path = "crates/pt-store"
+
+[workspace.dependencies.pt-xaml]
+path = "crates/pt-xaml"
+
+[workspace.dependencies.pt-git]
+path = "crates/pt-git"
+
+[profile.release]
+lto = "off"
+codegen-units = 16
+strip = "symbols"

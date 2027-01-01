@@ -1,0 +1,14 @@
+FROM docker.io/library/caddy:latest AS caddy
+
+RUN mkdir -p /opt/pt/caddy/data /opt/pt/caddy/config /opt/pt/tmp \
+ && chmod 1777 /opt/pt/tmp
+
+COPY deploy/.build/frontend/ /opt/pt/frontend/
+COPY deploy/.build/Caddyfile /opt/pt/Caddyfile
+
+ENV XDG_DATA_HOME=/opt/pt/caddy/data \
+    XDG_CONFIG_HOME=/opt/pt/caddy/config \
+    HOME=/opt/pt/tmp \
+    TMPDIR=/opt/pt/tmp
+
+CMD ["caddy", "run", "--config", "/opt/pt/Caddyfile", "--adapter", "caddyfile"]

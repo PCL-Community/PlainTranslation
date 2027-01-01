@@ -440,3 +440,10 @@ skills-lock.json
 !.env.example
 deploy/secrets/
 deploy/.e2e/
+
+# Python helper caches
+__pycache__/
+*.pyc
+
+# Runtime build artifacts (compiled on host with global toolchains)
+deploy/.build/
